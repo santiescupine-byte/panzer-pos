@@ -1656,7 +1656,7 @@ const db = {
     const {data,error}=await sb.from('asistencia_config').select('*').eq('id',1).maybeSingle(); if(error) throw error; return data||{activo:true,tolerancia_min:5,exigir_dispositivo:true};
   },
   async asistenciaConfigGuardar(c){
-    const {data,error}=await sb.rpc('asistencia_config_guardar',{p_activo:!!c.activo,p_tolerancia:Number(c.tolerancia_min)||0,p_exigir:!!c.exigir_dispositivo}); if(error) throw error; return data;
+    const {data,error}=await sb.rpc('asistencia_config_guardar',{p_activo:!!c.activo,p_tolerancia:Number(c.tolerancia_min)||0,p_exigir:!!c.exigir_dispositivo,p_autoregistro:!!c.autoregistro}); if(error) throw error; return data;
   },
   async dispositivosLista(){
     if(DEMO_MODE) return [];
@@ -9148,11 +9148,12 @@ function Puntualidad({showToast, quien, rol}){
           </table></div>)}
       </div>)}
       {vista==='rostros' && (<div>
-        <div className="muted" style={{fontSize:13,marginBottom:8}}>El rostro lo registra el supervisor desde el POS de la tablet autorizada (menú ☰ → Registrar rostro de cajero). Aquí solo se ve quién lo tiene y se puede borrar para que lo registren de nuevo.</div>
+        <div className="muted" style={{fontSize:13,marginBottom:8}}>El rostro lo registra el supervisor desde el POS de la tablet autorizada (menú ☰ → Registrar rostro de cajero). Si en Configuración está permitido el <b>autoregistro</b>, el cajero puede registrarlo él mismo una sola vez; esos quedan marcados aquí para que los revises. Borrar un rostro obliga a registrarlo de nuevo.</div>
+        {rostros && rostros.some(r=>r.autoregistro) && <div className="muted" style={{fontSize:13,marginBottom:8,padding:"8px 10px",borderRadius:8,background:"var(--amber-d)",color:"var(--amber)"}}>🔎 {rostros.filter(r=>r.autoregistro).length} rostro(s) registrado(s) por el propio cajero. Si alguno no cuadra, bórralo y que lo registre el supervisor.</div>}
         {rostros===null ? <div className="empty">Cargando…</div> : rostros.length===0 ? <div className="empty">Ningún cajero tiene el rostro registrado todavía.</div> : (
           <div className="card" style={{padding:0,overflowX:"auto"}}><table className="tbl">
             <thead><tr><th>Cajero</th><th className="num">Capturas</th><th>Sede</th><th>Registrado por</th><th>Fecha</th><th></th></tr></thead>
-            <tbody>{rostros.map(r=>(<tr key={r.empleado}><td className="row-name">{r.empleado}</td><td className="num">{r.capturas}</td><td>{r.sede_registro||"—"}</td><td className="muted">{r.registrado_por||"—"}</td><td className="muted" style={{whiteSpace:"nowrap"}}>{fecha(r.registrado_en)}</td>
+            <tbody>{rostros.map(r=>(<tr key={r.empleado}><td className="row-name">{r.empleado}</td><td className="num">{r.capturas}</td><td>{r.sede_registro||"—"}</td><td className="muted">{r.registrado_por||"—"}{r.autoregistro && <span style={{display:"inline-block",marginLeft:6,padding:"2px 8px",borderRadius:8,fontSize:11,fontWeight:800,background:"var(--amber-d)",color:"var(--amber)"}}>autoregistro</span>}</td><td className="muted" style={{whiteSpace:"nowrap"}}>{fecha(r.registrado_en)}</td>
               <td>{esAdmin && <button className="btn btn-ghost btn-sm" onClick={()=>borrarRostro(r)}>Borrar</button>}</td></tr>))}</tbody>
           </table></div>)}
       </div>)}
@@ -9161,6 +9162,8 @@ function Puntualidad({showToast, quien, rol}){
           <div className="card-t">⚙️ Reglas</div>
           <label className="check"><input type="checkbox" checked={!!cfg.activo} onChange={e=>setCfg({...cfg,activo:e.target.checked})}/> Pedir marcar llegada a los cajeros al entrar al POS</label>
           <label className="check"><input type="checkbox" checked={!!cfg.exigir_dispositivo} onChange={e=>setCfg({...cfg,exigir_dispositivo:e.target.checked})}/> Solo desde la tablet autorizada de la sede (recomendado)</label>
+          <label className="check"><input type="checkbox" checked={!!cfg.autoregistro} onChange={e=>setCfg({...cfg,autoregistro:e.target.checked})}/> Permitir que el cajero registre su propio rostro la primera vez (autoregistro)</label>
+          <div className="muted" style={{fontSize:12,marginLeft:26,marginTop:-4}}>Útil para arrancar rápido: el cajero sin rostro ve "Registrar mi rostro" en el POS de la tablet autorizada. Solo funciona si aún no tiene rostro; cambiarlo sigue siendo del supervisor. Apágalo cuando todos estén registrados.</div>
           <div className="fld" style={{marginTop:8}}><label className="label">Tolerancia (minutos después de la hora programada que todavía cuentan como "a tiempo")</label><input type="number" className="input" style={{maxWidth:120}} min="0" value={cfg.tolerancia_min} onChange={e=>setCfg({...cfg,tolerancia_min:e.target.value})}/></div>
           <button className="btn btn-amber" style={{marginTop:8}} disabled={busy} onClick={guardarCfg}>Guardar</button>
         </div>

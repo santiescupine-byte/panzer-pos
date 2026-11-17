@@ -1657,7 +1657,7 @@ const db = {
     const { data, error } = await sb.from('asistencia_config').select('*').eq('id', 1).maybeSingle();if (error) throw error;return data || { activo: true, tolerancia_min: 5, exigir_dispositivo: true };
   },
   async asistenciaConfigGuardar(c) {
-    const { data, error } = await sb.rpc('asistencia_config_guardar', { p_activo: !!c.activo, p_tolerancia: Number(c.tolerancia_min) || 0, p_exigir: !!c.exigir_dispositivo });if (error) throw error;return data;
+    const { data, error } = await sb.rpc('asistencia_config_guardar', { p_activo: !!c.activo, p_tolerancia: Number(c.tolerancia_min) || 0, p_exigir: !!c.exigir_dispositivo, p_autoregistro: !!c.autoregistro });if (error) throw error;return data;
   },
   async dispositivosLista() {
     if (DEMO_MODE) return [];
@@ -9149,11 +9149,12 @@ function Puntualidad({ showToast, quien, rol }) {
     ))
     ),
     vista === 'rostros' && React.createElement("div", null,
-    React.createElement("div", { className: "muted", style: { fontSize: 13, marginBottom: 8 } }, "El rostro lo registra el supervisor desde el POS de la tablet autorizada (men\xFA \u2630 \u2192 Registrar rostro de cajero). Aqu\xED solo se ve qui\xE9n lo tiene y se puede borrar para que lo registren de nuevo."),
+    React.createElement("div", { className: "muted", style: { fontSize: 13, marginBottom: 8 } }, "El rostro lo registra el supervisor desde el POS de la tablet autorizada (men\xFA \u2630 \u2192 Registrar rostro de cajero). Si en Configuraci\xF3n est\xE1 permitido el ", React.createElement("b", null, "autoregistro"), ", el cajero puede registrarlo \xE9l mismo una sola vez; esos quedan marcados aqu\xED para que los revises. Borrar un rostro obliga a registrarlo de nuevo."),
+    rostros && rostros.some((r) => r.autoregistro) && React.createElement("div", { className: "muted", style: { fontSize: 13, marginBottom: 8, padding: "8px 10px", borderRadius: 8, background: "var(--amber-d)", color: "var(--amber)" } }, "\uD83D\uDD0E ", rostros.filter((r) => r.autoregistro).length, " rostro(s) registrado(s) por el propio cajero. Si alguno no cuadra, b\xF3rralo y que lo registre el supervisor."),
     rostros === null ? React.createElement("div", { className: "empty" }, "Cargando\u2026") : rostros.length === 0 ? React.createElement("div", { className: "empty" }, "Ning\xFAn cajero tiene el rostro registrado todav\xEDa.") :
     React.createElement("div", { className: "card", style: { padding: 0, overflowX: "auto" } }, React.createElement("table", { className: "tbl" },
     React.createElement("thead", null, React.createElement("tr", null, React.createElement("th", null, "Cajero"), React.createElement("th", { className: "num" }, "Capturas"), React.createElement("th", null, "Sede"), React.createElement("th", null, "Registrado por"), React.createElement("th", null, "Fecha"), React.createElement("th", null))),
-    React.createElement("tbody", null, rostros.map((r) => React.createElement("tr", { key: r.empleado }, React.createElement("td", { className: "row-name" }, r.empleado), React.createElement("td", { className: "num" }, r.capturas), React.createElement("td", null, r.sede_registro || "—"), React.createElement("td", { className: "muted" }, r.registrado_por || "—"), React.createElement("td", { className: "muted", style: { whiteSpace: "nowrap" } }, fecha(r.registrado_en)),
+    React.createElement("tbody", null, rostros.map((r) => React.createElement("tr", { key: r.empleado }, React.createElement("td", { className: "row-name" }, r.empleado), React.createElement("td", { className: "num" }, r.capturas), React.createElement("td", null, r.sede_registro || "—"), React.createElement("td", { className: "muted" }, r.registrado_por || "—", r.autoregistro && React.createElement("span", { style: { display: "inline-block", marginLeft: 6, padding: "2px 8px", borderRadius: 8, fontSize: 11, fontWeight: 800, background: "var(--amber-d)", color: "var(--amber)" } }, "autoregistro")), React.createElement("td", { className: "muted", style: { whiteSpace: "nowrap" } }, fecha(r.registrado_en)),
     React.createElement("td", null, esAdmin && React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => borrarRostro(r) }, "Borrar")))))
     ))
     ),
@@ -9162,6 +9163,8 @@ function Puntualidad({ showToast, quien, rol }) {
     React.createElement("div", { className: "card-t" }, "\u2699\uFE0F Reglas"),
     React.createElement("label", { className: "check" }, React.createElement("input", { type: "checkbox", checked: !!cfg.activo, onChange: (e) => setCfg({ ...cfg, activo: e.target.checked }) }), " Pedir marcar llegada a los cajeros al entrar al POS"),
     React.createElement("label", { className: "check" }, React.createElement("input", { type: "checkbox", checked: !!cfg.exigir_dispositivo, onChange: (e) => setCfg({ ...cfg, exigir_dispositivo: e.target.checked }) }), " Solo desde la tablet autorizada de la sede (recomendado)"),
+    React.createElement("label", { className: "check" }, React.createElement("input", { type: "checkbox", checked: !!cfg.autoregistro, onChange: (e) => setCfg({ ...cfg, autoregistro: e.target.checked }) }), " Permitir que el cajero registre su propio rostro la primera vez (autoregistro)"),
+    React.createElement("div", { className: "muted", style: { fontSize: 12, marginLeft: 26, marginTop: -4 } }, "\xDAtil para arrancar r\xE1pido: el cajero sin rostro ve \"Registrar mi rostro\" en el POS de la tablet autorizada. Solo funciona si a\xFAn no tiene rostro; cambiarlo sigue siendo del supervisor. Ap\xE1galo cuando todos est\xE9n registrados."),
     React.createElement("div", { className: "fld", style: { marginTop: 8 } }, React.createElement("label", { className: "label" }, "Tolerancia (minutos despu\xE9s de la hora programada que todav\xEDa cuentan como \"a tiempo\")"), React.createElement("input", { type: "number", className: "input", style: { maxWidth: 120 }, min: "0", value: cfg.tolerancia_min, onChange: (e) => setCfg({ ...cfg, tolerancia_min: e.target.value }) })),
     React.createElement("button", { className: "btn btn-amber", style: { marginTop: 8 }, disabled: busy, onClick: guardarCfg }, "Guardar")
     ),

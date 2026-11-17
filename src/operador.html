@@ -470,9 +470,9 @@ const db = {
     if(DEMO_MODE||!sb) return [];
     const { data, error } = await sb.rpc('cajeros_de_sede',{ p_sede:sede }); if(error) throw new Error("Sin conexión con el sistema."); return data||[];
   },
-  async rostroGuardar(token, empleado, descriptores, quien, sede){
+  async rostroGuardar(token, empleado, descriptores, quien, sede, auto){
     if(DEMO_MODE||!sb) return {ok:false,error:"No disponible en modo demo."};
-    const { data, error } = await sb.rpc('rostro_guardar',{ p_token:token||'', p_empleado:empleado, p_descriptores:descriptores, p_quien:quien, p_sede:sede||null });
+    const { data, error } = await sb.rpc('rostro_guardar',{ p_token:token||'', p_empleado:empleado, p_descriptores:descriptores, p_quien:quien, p_sede:sede||null, p_auto:!!auto });
     if(error) throw new Error("Sin conexión con el sistema. Revisa el internet e intenta de nuevo."); return data;
   },
   async rostroDe(empleado){
@@ -857,7 +857,8 @@ function App(){
   const [showVip,setShowVip]=useState(false);              // módulo de membresías VIP
   const [rol,setRol]=useState('');                         // rol del usuario logueado
   const [llegada,setLlegada]=useState(null);               // {sede,nombre,rol,est}: el cajero debe marcar llegada antes de abrir turno
-  const [showRostro,setShowRostro]=useState(false);        // sheet "registrar rostro" (supervisor/admin)
+  const [showRostro,setShowRostro]=useState(false);        // sheet "registrar rostro" (supervisor/admin, o el propio cajero)
+  const [autoReg,setAutoReg]=useState(false);              // el cajero logueado puede registrar su propio rostro (autoregistro habilitado y aún no lo tiene)
   const [showPedido,setShowPedido]=useState(false);        // sheet de pedido de productos (franquiciado)
   const [showDevol,setShowDevol]=useState(false);          // sheet de devolución por falla (franquiciado)
   const [menuOpen,setMenuOpen]=useState(false);            // menú lateral de acciones
@@ -890,6 +891,7 @@ function App(){
       // ASISTENCIA (2026-11-05): el cajero marca llegada (rostro + tablet autorizada) antes de abrir el turno
       if(asistenciaOn && rolArg==='cajero' && !yaMarco && !DEMO_MODE){
         const est=await db.llegadaEstado(sedeSel, nombre);
+        setAutoReg(!!(est && est.autoregistro && !est.tiene_rostro));
         if(est && est.pendiente){ setLlegada({sede:sedeSel, nombre, rol:rolArg, est}); setBusy(false); return; }
       }
       // FRANQUICIADO: POS limitado (membresías, reportar máquina, pedidos). Sin turno ni chequeo.
@@ -963,7 +965,7 @@ function App(){
     setVentasTurno([]); setPin(""); setPinEmp(null); setCat("Todos"); setQ("");
     cartListo.current=false; setChequeoHecho(false); setDescTicket(null); setPostLiq(false); setInvCierre(false); setLiqEnviada(false);
     setRol(""); setShowVip(false); setShowMaq(false); setShowPedido(false); setShowDevol(false);
-    setLlegada(null); setShowRostro(false);
+    setLlegada(null); setShowRostro(false); setAutoReg(false);
   };
   // aplicar/quitar descuento a una línea del carrito (d = {nombre,porcentaje} o null)
   const setLineDesc=(key,d)=>setCart(prev=>prev.map(c=>((c.key||c.producto_id)===key && !c.fijo)?{...c,descId:d?d.id:'',descPct:d?d.porcentaje:0,descNombre:d?d.nombre:null}:c));
@@ -1287,6 +1289,7 @@ function App(){
             {celdaOn && <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowCelda(true);}}>🚿 Lavar celda</button>}
             {devolBleOn && <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowDevolBLE(true);}}>↩️ Devolución de créditos</button>}
             {asistenciaOn && rol && rol!=='cajero' && <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowRostro(true);}}>🪪 Registrar rostro de cajero</button>}
+            {asistenciaOn && rol==='cajero' && autoReg && <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowRostro(true);}}>🪪 Registrar mi rostro</button>}
             <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowVip(true);}}>💳 Membresías</button>
             <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowRecepcion(true);}}>📦 Recibir mercancía{pendTransito>0?(" ("+pendTransito+")"):""}</button>
             {miMeta && <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowMeta(true);}}>🎯 Mi meta del mes</button>}
@@ -1374,7 +1377,7 @@ function App(){
 
       {showPagos && <PagosSheet sede={sede} operador={operador} turno={turno} onClose={()=>setShowPagos(false)}/>}
       {showCelda && <CeldaSheet sede={sede} operador={operador} onClose={()=>setShowCelda(false)}/>}
-      {asistenciaOn && showRostro && <RostroSheet sede={sede} quien={operador} onClose={()=>setShowRostro(false)}/>}
+      {asistenciaOn && showRostro && <RostroSheet sede={sede} quien={operador} propio={rol==='cajero'} onClose={guardado=>{ setShowRostro(false); if(guardado) setAutoReg(false); }}/>}
       {devolBleOn && showDevolBLE && <DevolucionBLESheet sede={sede} operador={operador} turno={turno} onClose={()=>setShowDevolBLE(false)}/>}
       {showRecibos && (
         <RecibosSheet sede={sede} operador={operador} onClose={()=>setShowRecibos(false)} onCorregir={corregirRecibo}/>
@@ -2810,8 +2813,10 @@ function DispositivoForm({sede, msg, onListo, onCancelar}){
 }
 
 // Pantalla "Marcar llegada": cámara → compara con el rostro registrado → prueba de vida (giro de cabeza) → marca con hora del servidor
-function LlegadaScreen({sede,operador,estado,onListo,onCancelar}){
+function LlegadaScreen({sede,operador,estado:estadoIni,onListo,onCancelar}){
   const videoRef=React.useRef(null); const stRef=React.useRef(null); const vivo=React.useRef(true);
+  const [estado,setEstado]=useState(estadoIni);   // se actualiza si el cajero registra su rostro aquí mismo
+  const [showReg,setShowReg]=useState(false);
   const [fase,setFase]=useState('inicio');   // inicio | dispositivo | cargando | camara | marcando | listo | error
   const [msg,setMsg]=useState(""); const [guia,setGuia]=useState(""); const [reto,setReto]=useState(null);
   const [intento,setIntento]=useState(1); const [res,setRes]=useState(null); const [busy,setBusy]=useState(false);
@@ -2903,7 +2908,11 @@ function LlegadaScreen({sede,operador,estado,onListo,onCancelar}){
           <div className="header-sub" style={{marginBottom:10}}>Para abrir el turno en <b>{sede}</b> tienes que marcar tu llegada: la cámara verifica tu rostro y queda la hora. No se guardan fotos.</div>
           <div className="result-row"><span className="result-label">Hora programada</span><span className="result-value">{prog||<span style={{color:"var(--amber)"}}>sin turno hoy</span>}</span></div>
           <div className="result-row"><span className="result-label">Hora actual</span><span className="result-value">{horaCorta(new Date().toISOString())}</span></div>
-          {!estado.tiene_rostro && <div style={{margin:"10px 0",padding:"10px 12px",borderRadius:12,background:"var(--amber-d)",border:"1px solid var(--amber)",color:"var(--amber)",fontSize:13,fontWeight:700}}>⚠️ Aún no tienes el rostro registrado. Pídele al supervisor que lo registre en esta tablet. Hoy la llegada queda como "sin registro".</div>}
+          {!estado.tiene_rostro && !estado.autoregistro && <div style={{margin:"10px 0",padding:"10px 12px",borderRadius:12,background:"var(--amber-d)",border:"1px solid var(--amber)",color:"var(--amber)",fontSize:13,fontWeight:700}}>⚠️ Aún no tienes el rostro registrado. Pídele al supervisor que lo registre en esta tablet. Hoy la llegada queda como "sin registro".</div>}
+          {!estado.tiene_rostro && estado.autoregistro && <div style={{margin:"10px 0",padding:"10px 12px",borderRadius:12,background:"var(--amber-d)",border:"1px solid var(--amber)",color:"var(--amber)",fontSize:13,fontWeight:700}}>
+            ⚠️ Aún no tienes el rostro registrado. Regístralo ahora (una sola vez, toma unos segundos) y de una vez marcas tu llegada.
+            <button className="btn-secondary" style={{marginTop:8}} disabled={busy} onClick={()=>setShowReg(true)}>🪪 Registrar mi rostro</button>
+          </div>}
           {msg && <div style={{margin:"10px 0",padding:"10px 12px",borderRadius:12,background:"var(--red-d)",border:"1px solid var(--red)",color:"var(--red)",fontWeight:700,fontSize:14}}>⛔ {msg}</div>}
           <button className="btn-primary" style={{marginTop:10}} disabled={busy} onClick={verificar}>📸 Marcar llegada</button>
           <button className="btn-secondary" style={{marginTop:8,opacity:.8}} disabled={busy} onClick={onCancelar}>← Volver</button>
@@ -2932,6 +2941,7 @@ function LlegadaScreen({sede,operador,estado,onListo,onCancelar}){
           <button className="btn-primary" style={{marginTop:14}} onClick={()=>onListo(res)}>Entrar al POS</button>
         </div>
       )}
+      {showReg && <RostroSheet sede={sede} quien={operador} propio={true} onClose={guardado=>{ setShowReg(false); if(guardado) setEstado(e=>({...e, tiene_rostro:true})); }}/>}
       {fase==='error' && (
         <div className="card">
           <div style={{margin:"0 0 10px",padding:"12px 14px",borderRadius:12,background:"var(--red-d)",border:"1px solid var(--red)",color:"var(--red)",fontWeight:700,fontSize:14}}>⛔ {msg}</div>
@@ -2944,14 +2954,15 @@ function LlegadaScreen({sede,operador,estado,onListo,onCancelar}){
 }
 
 // Registro del rostro de un cajero (lo hace el supervisor/admin en la tablet autorizada de la sede). Se guardan 7 "huellas" numéricas, ninguna foto.
-function RostroSheet({sede,quien,onClose}){
-  const videoRef=React.useRef(null); const stRef=React.useRef(null); const vivo=React.useRef(true);
-  const [cajeros,setCajeros]=useState(null); const [emp,setEmp]=useState("");
+function RostroSheet({sede,quien,propio,onClose}){
+  const videoRef=React.useRef(null); const stRef=React.useRef(null); const vivo=React.useRef(true); const guardadoRef=React.useRef(false);
+  const [cajeros,setCajeros]=useState(propio?[]:null); const [emp,setEmp]=useState(propio?quien:"");
   const [fase,setFase]=useState('lista');   // lista | dispositivo | cargando | camara | listo
   const [msg,setMsg]=useState(""); const [guia,setGuia]=useState(""); const [n,setN]=useState(0); const [busy,setBusy]=useState(false); const [err,setErr]=useState(null);
   const disp=dispositivoLocal();
-  const cargar=()=>db.cajerosDeSede(sede).then(setCajeros).catch(e=>{ setErr(e.message||String(e)); setCajeros([]); });
+  const cargar=()=>{ if(propio) return; db.cajerosDeSede(sede).then(setCajeros).catch(e=>{ setErr(e.message||String(e)); setCajeros([]); }); };
   useEffect(()=>{ cargar(); return ()=>{ vivo.current=false; cerrarCamara(stRef.current); }; },[]);
+  const cerrar=()=>onClose(guardadoRef.current);
   const META=7;
   const capturar=async()=>{
     if(busy||!emp) return; setBusy(true); setErr(null); setN(0);
@@ -2969,27 +2980,30 @@ function RostroSheet({sede,quien,onClose}){
       }
       cerrarCamara(stRef.current); stRef.current=null;
       if(descs.length<3) throw new Error("No se logró capturar el rostro (solo "+descs.length+" captura(s)). Busca luz de frente e intenta de nuevo.");
-      const r=await db.rostroGuardar((dispositivoLocal()||{}).token, emp, descs, quien, sede);
+      const r=await db.rostroGuardar((dispositivoLocal()||{}).token, emp, descs, quien, sede, !!propio);
       if(!r||!r.ok) throw new Error((r&&r.error)||"No se pudo guardar.");
-      setFase('listo'); cargar();
+      guardadoRef.current=true; setFase('listo'); cargar();
     }catch(e){ cerrarCamara(stRef.current); stRef.current=null; setErr(e.message||String(e)); setFase('lista'); }
     finally{ setBusy(false); }
   };
   const conCamara=fase==='camara';
   return (
-    <div className="sheet-bg" onClick={()=>{ if(!busy) onClose(); }}>
+    <div className="sheet-bg" onClick={()=>{ if(!busy) cerrar(); }}>
       <div className="sheet" onClick={e=>e.stopPropagation()}>
         <div className="sheet-handle"/>
-        <div className="card-t">🪪 Registrar rostro de cajero</div>
-        <div className="header-sub" style={{marginBottom:10}}>El cajero se para frente a esta tablet y la cámara toma {META} capturas en unos segundos. Se guarda una huella numérica, no fotos. Si ya tenía rostro, se reemplaza.</div>
+        <div className="card-t">{propio?"🪪 Registrar mi rostro":"🪪 Registrar rostro de cajero"}</div>
+        {propio
+          ? <div className="header-sub" style={{marginBottom:10}}>Párate frente a esta tablet con luz de frente: la cámara toma {META} capturas en unos segundos. Se guarda una huella numérica, no fotos. Solo se hace <b>una vez</b>; para cambiarlo después hay que pedírselo al supervisor.</div>
+          : <div className="header-sub" style={{marginBottom:10}}>El cajero se para frente a esta tablet y la cámara toma {META} capturas en unos segundos. Se guarda una huella numérica, no fotos. Si ya tenía rostro, se reemplaza.</div>}
         {fase==='dispositivo' && <DispositivoForm sede={sede} onListo={()=>setFase('lista')} onCancelar={()=>setFase('lista')}/>}
         {fase==='lista' && (<div>
           {err && <div style={{margin:"0 0 10px",padding:"10px 12px",borderRadius:12,background:"var(--red-d)",border:"1px solid var(--red)",color:"var(--red)",fontWeight:700,fontSize:14}}>⛔ {err}</div>}
-          <label className="label">Cajero</label>
-          {cajeros===null ? <div className="header-sub">Cargando…</div> : cajeros.length===0 ? <div className="header-sub">No hay cajeros asignados a {sede}.</div> :
+          {!propio && <label className="label">Cajero</label>}
+          {propio ? <div className="result-row"><span className="result-label">Cajero</span><span className="result-value">{quien}</span></div> : cajeros===null ? <div className="header-sub">Cargando…</div> : cajeros.length===0 ? <div className="header-sub">No hay cajeros asignados a {sede}.</div> :
             cajeros.map(c=>(<button key={c.nombre} disabled={busy} onClick={()=>setEmp(c.nombre)} style={{display:"flex",justifyContent:"space-between",width:"100%",padding:"12px 14px",marginBottom:6,borderRadius:12,border:"2px solid "+(emp===c.nombre?"var(--green)":"var(--bd)"),background:emp===c.nombre?"var(--green-d)":"var(--sf2)",color:"var(--t)",fontWeight:800,fontSize:15,cursor:"pointer"}}>
               <span>{c.nombre}</span><span className="header-sub">{c.tiene_rostro?"✓ registrado":"sin registrar"}</span></button>))}
-          <button className="btn-primary" style={{marginTop:6}} disabled={busy||!emp} onClick={capturar}>{emp?("📸 Capturar rostro de "+emp):"Elige el cajero"}</button>
+          <button className="btn-primary" style={{marginTop:6}} disabled={busy||!emp} onClick={capturar}>{propio?"📸 Capturar mi rostro":emp?("📸 Capturar rostro de "+emp):"Elige el cajero"}</button>
+          {propio && <button className="btn-secondary" style={{marginTop:8,opacity:.8}} disabled={busy} onClick={cerrar}>← Ahora no</button>}
           <div className="header-sub" style={{textAlign:"center",marginTop:10,fontSize:11}}>{disp&&disp.token?("📱 "+(disp.nombre||"Tablet")+" · "+disp.sede):"📵 Esta tablet aún no está autorizada (se pide el código al capturar)"}</div>
         </div>)}
         {(fase==='cargando'||conCamara) && (
@@ -3005,8 +3019,9 @@ function RostroSheet({sede,quien,onClose}){
             <div style={{fontSize:54,lineHeight:1}}>✅</div>
             <div style={{fontSize:20,fontWeight:900,color:"var(--green)",marginTop:6}}>ROSTRO REGISTRADO</div>
             <div style={{fontSize:22,fontWeight:900,margin:"6px 0"}}>{emp}</div>
-            <div className="header-sub">Desde ahora su llegada se verifica con la cámara.</div>
-            <button className="btn-primary" style={{marginTop:14}} onClick={()=>{ setEmp(""); setFase('lista'); }}>Registrar otro</button>
+            <div className="header-sub">{propio?"Desde ahora tu llegada se verifica con la cámara.":"Desde ahora su llegada se verifica con la cámara."}</div>
+            {propio ? <button className="btn-primary" style={{marginTop:14}} onClick={cerrar}>Listo</button>
+                    : <button className="btn-primary" style={{marginTop:14}} onClick={()=>{ setEmp(""); setFase('lista'); }}>Registrar otro</button>}
           </div>
         )}
         <button className="btn-secondary" style={{marginTop:10}} disabled={busy} onClick={onClose}>Cerrar</button>

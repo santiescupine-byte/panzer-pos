@@ -521,9 +521,30 @@ const db = {
     if (error) return [];
     return data || [];
   },
-  async reportarFalla(equipoId, operador, descripcion) {
+
+  async listFallas() {
+    if (DEMO_MODE) return [{ id: "f1", nombre: "No inició / no arrancó", afecta_semaforo: true, pide_nota: false }, { id: "f2", nombre: "No salió shampoo", afecta_semaforo: true, pide_nota: false }, { id: "f3", nombre: "Cortesía Policía", afecta_semaforo: false, pide_nota: false }, { id: "f9", nombre: "Otra falla (escribir cuál)", afecta_semaforo: true, pide_nota: true }];
+    const { data, error } = await sb.from('fallas_catalogo').select('id,nombre,afecta_semaforo,pide_nota,alcance').eq('activo', true).order('orden').order('nombre');
+    if (error) return [];return data || [];
+  },
+  async sedeEmergenciaReportar(sede, quien, fallaId, detalle) {
+    if (DEMO_MODE) return { ok: true };
+    const { data, error } = await sb.rpc('sede_emergencia_reportar', { p_sede: sede, p_quien: quien, p_falla_id: fallaId, p_detalle: detalle || null });
+    if (error) throw error;if (data && data.ok === false) throw new Error(data.error || "No se pudo reportar");return data;
+  },
+  async sedeEmergenciaCerrar(sede, quien) {
+    if (DEMO_MODE) return { ok: true };
+    const { data, error } = await sb.rpc('sede_emergencia_cerrar', { p_sede: sede, p_quien: quien, p_nota: null });
+    if (error) throw error;if (data && data.ok === false) throw new Error(data.error || "No se pudo");return data;
+  },
+  async semaforoSede(sede) {
+    if (DEMO_MODE) return { equipos: [] };
+    const { data, error } = await sb.rpc('superpanel_estado', { p_sede: sede || null });
+    if (error) return { equipos: [] };return data || { equipos: [] };
+  },
+  async reportarFalla(equipoId, operador, descripcion, fallaId, apagar) {
     if (DEMO_MODE) return "demo-rep";
-    const { data, error } = await sb.rpc('reportar_falla', { p_equipo_id: equipoId, p_operador: operador, p_descripcion: descripcion });
+    const { data, error } = await sb.rpc('reportar_falla', { p_equipo_id: equipoId, p_operador: operador, p_descripcion: descripcion, p_falla_id: fallaId || null, p_apagar: apagar !== false });
     if (error) throw error;
     return data;
   },
@@ -621,9 +642,9 @@ const db = {
     if (error) throw error;return data;
   },
 
-  async autorizarDevolucion(estado, operador, sede, maquina, creditos, motivo) {
+  async autorizarDevolucion(estado, operador, sede, maquina, creditos, motivo, fallaId, maquinaFalla) {
     if (DEMO_MODE) return { ok: false, error: "No disponible en modo demo." };
-    const { data, error } = await sb.rpc('autorizar_devolucion', { p_estado: estado, p_operador: operador, p_sede: sede, p_maquina: maquina || null, p_creditos: Number(creditos), p_motivo: motivo });
+    const { data, error } = await sb.rpc('autorizar_devolucion', { p_estado: estado, p_operador: operador, p_sede: sede, p_maquina: maquina || null, p_creditos: Number(creditos), p_motivo: motivo, p_falla_id: fallaId || null, p_maquina_falla: maquinaFalla || null });
     if (error) throw new Error("Sin conexión con el sistema. Revisa el internet e intenta de nuevo.");return data;
   },
   async misDevolucionesBLE(operador, desdeISO) {
@@ -2151,32 +2172,59 @@ function MaquinasSheet({ sede, operador, showToast, onClose }) {
   const [desc, setDesc] = useState("");
   const [busy, setBusy] = useState(false);
   const [enviado, setEnviado] = useState(null);
+  const [fallas, setFallas] = useState([]);
+  const [fallaId, setFallaId] = useState("");
+  const [semaforo, setSemaforo] = useState({});
+  const [causas, setCausas] = useState([]);
+  const [emerg, setEmerg] = useState(null);
+  const [sedeForm, setSedeForm] = useState(false);
+  const [causaId, setCausaId] = useState("");
+  const [causaDet, setCausaDet] = useState("");
 
-  const load = () => {db.getEquipos(sede).then(setEquipos).catch(() => setEquipos([]));};
-  useEffect(load, []);
+  const load = () => {db.getEquipos(sede).then(setEquipos).catch(() => setEquipos([]));
+    db.semaforoSede(sede).then((d) => {const o = {};(d && d.equipos || []).forEach((e) => {o[e.id] = e;});setSemaforo(o);setEmerg((d && d.emergencias || [])[0] || null);}).catch(() => {});};
+  useEffect(() => {load();db.listFallas().then((l) => {setFallas((l || []).filter((f) => f.afecta_semaforo && f.alcance !== 'sede'));setCausas((l || []).filter((f) => f.alcance === 'sede'));}).catch(() => {});}, []);
+  const fSel = fallas.find((f) => f.id === fallaId) || null;
+  const descOk = fallas.length > 0 ? !!fSel && (!fSel.pide_nota || desc.trim().length >= 5) : !!desc.trim();
+  const cSel = causas.find((f) => f.id === causaId) || null;
+  const causaOk = !!cSel && (!cSel.pide_nota || causaDet.trim().length >= 5);
+  const waSede = (motivo, det) => '*🚨 SEDE SIN SERVICIO — ' + sede + '*\n' + 'Causa: ' + motivo + (det ? ' — ' + det : '') + '\n' + 'Reportó: ' + operador + '\n' + 'Fecha: ' + new Date().toLocaleString('es-CO');
+  const reportarSede = async () => {
+    if (!causaOk || busy) return;setBusy(true);
+    try {await db.sedeEmergenciaReportar(sede, operador, cSel.id, causaDet.trim());setSedeForm(false);setCausaId("");setCausaDet("");load();showToast("Sede reportada sin servicio", "ok");}
+    catch (e) {showToast("No se pudo reportar: " + (e.message || e), "err");} finally
+    {setBusy(false);}
+  };
+  const cerrarSede = async () => {
+    if (busy) return;if (!confirm("¿Confirmas que la sede ya volvió a prestar servicio?")) return;setBusy(true);
+    try {await db.sedeEmergenciaCerrar(sede, operador);load();showToast("Sede de nuevo en servicio ✓", "ok");}
+    catch (e) {showToast("No se pudo: " + (e.message || e), "err");} finally
+    {setBusy(false);}
+  };
 
-  const mensajeWA = (eq, d) => '*🔧 Reporte de máquina — ' + sede + '*\n' +
+  const mensajeWA = (eq, d, apagada) => '*🔧 Reporte de máquina — ' + sede + '*\n' +
   'Equipo: ' + eq.nombre + '\n' +
   'Operador: ' + operador + '\n' +
   'Fecha: ' + new Date().toLocaleString('es-CO') + '\n' +
   '———\n' +
-  'Falla: ' + d + '\n' +
-  '*Máquina APAGADA — pendiente de reparación por supervisor*';
-  const enviarWhatsApp = (eq, d) => {
-    const url = 'https://api.whatsapp.com/send?text=' + encodeURIComponent(mensajeWA(eq, d));
+  'Falla: ' + d + '\n' + (
+  apagada === false ? '*Máquina EN SERVICIO con falla — pendiente de revisión*' : '*Máquina APAGADA — pendiente de reparación por supervisor*');
+  const enviarWhatsApp = (eq, d, apagada) => {
+    const url = 'https://api.whatsapp.com/send?text=' + encodeURIComponent(mensajeWA(eq, d, apagada));
     window.open(url, '_blank');
   };
 
-  const reportar = async () => {
+  const reportar = async (apagar) => {
     const d = desc.trim();
-    if (!d) {showToast("La descripción es obligatoria", "err");return;}
+    if (!descOk) {showToast(fallas.length > 0 ? !fSel ? "Elige la falla" : "Escribe cuál es la falla" : "La descripción es obligatoria", "err");return;}
+    const txt = fSel ? fSel.pide_nota && d ? d : d ? fSel.nombre + " — " + d : fSel.nombre : d;
     setBusy(true);
     try {
-      await db.reportarFalla(sel.id, operador, d);
-      setEnviado({ equipo: sel, desc: d });
-      setSel(null);setDesc("");
+      await db.reportarFalla(sel.id, operador, d, fSel ? fSel.id : null, apagar);
+      setEnviado({ equipo: sel, desc: txt, apagada: apagar });
+      setSel(null);setDesc("");setFallaId("");
       load();
-      showToast("Máquina apagada y reportada", "ok");
+      showToast(apagar ? "Máquina apagada y reportada" : "Falla reportada: la máquina sigue en servicio", "ok");
     } catch (e) {showToast("No se pudo reportar: " + (e.message || e), "err");} finally
     {setBusy(false);}
   };
@@ -2189,27 +2237,50 @@ function MaquinasSheet({ sede, operador, showToast, onClose }) {
 
 
     enviado &&
-    React.createElement("div", { className: "card", style: { margin: "4px 0 14px", background: "var(--red-d)", borderColor: "var(--red)" } },
-    React.createElement("div", { style: { fontWeight: 700 } }, "\u2705 ", enviado.equipo.nombre, " apagada y reportada"),
+    React.createElement("div", { className: "card", style: { margin: "4px 0 14px", background: enviado.apagada === false ? "var(--amber-d)" : "var(--red-d)", borderColor: enviado.apagada === false ? "var(--amber)" : "var(--red)" } },
+    React.createElement("div", { style: { fontWeight: 700 } }, enviado.apagada === false ? "🟡 " + enviado.equipo.nombre + " reportada — sigue en servicio" : "✅ " + enviado.equipo.nombre + " apagada y reportada"),
     React.createElement("div", { className: "header-sub", style: { margin: "4px 0 10px" } }, enviado.desc),
-    React.createElement("button", { className: "btn-primary", style: { background: "#25D366", borderColor: "#25D366" }, onClick: () => enviarWhatsApp(enviado.equipo, enviado.desc) }, "\uD83D\uDCF2 Enviar reporte por WhatsApp"),
+    React.createElement("button", { className: "btn-primary", style: { background: "#25D366", borderColor: "#25D366" }, onClick: () => enviarWhatsApp(enviado.equipo, enviado.desc, enviado.apagada) }, "\uD83D\uDCF2 Enviar reporte por WhatsApp"),
     React.createElement("button", { className: "btn-secondary", style: { marginTop: 10 }, onClick: () => setEnviado(null) }, "Listo")
     ),
 
 
-    !enviado && (
+    emerg && !sel && !sedeForm && !enviado &&
+    React.createElement("div", { className: "card", style: { margin: "4px 0 14px", background: "var(--red-d)", borderColor: "var(--red)", borderWidth: 2 } },
+    React.createElement("div", { style: { fontWeight: 900, fontSize: 17, color: "var(--red)" } }, "\uD83D\uDEA8 SEDE SIN SERVICIO"),
+    React.createElement("div", { style: { fontWeight: 700, marginTop: 2 } }, emerg.motivo, emerg.detalle ? " — " + emerg.detalle : ""),
+    React.createElement("div", { className: "header-sub", style: { margin: "4px 0 10px" } }, "Report\xF3 ", emerg.reportado_por || "—", " \xB7 ", new Date(emerg.reportado_at).toLocaleString('es-CO', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })),
+    React.createElement("button", { className: "btn-primary", style: { background: "#25D366", borderColor: "#25D366" }, onClick: () => window.open('https://api.whatsapp.com/send?text=' + encodeURIComponent(waSede(emerg.motivo, emerg.detalle)), '_blank') }, "\uD83D\uDCF2 Avisar por WhatsApp"),
+    React.createElement("button", { className: "btn-primary", style: { marginTop: 10, background: "var(--green)", borderColor: "var(--green)" }, disabled: busy, onClick: cerrarSede }, "\u2705 Ya volvi\xF3 el servicio")
+    ),
+
+    sedeForm &&
+    React.createElement("div", null,
+    React.createElement("div", { className: "card", style: { marginBottom: 12, background: "var(--red-d)", borderColor: "var(--red)" } },
+    React.createElement("div", { style: { fontWeight: 800, fontSize: 17 } }, "\uD83D\uDEA8 Toda la sede sin servicio"),
+    React.createElement("div", { className: "header-sub", style: { marginTop: 4 } }, "\xDAsalo solo cuando NINGUNA m\xE1quina puede atender: sin agua, sin energ\xEDa\u2026 Es la alerta m\xE1s alta: sale en rojo en la pantalla de mantenimiento de toda la empresa.")
+    ),
+    React.createElement("label", { className: "label" }, "\xBFQu\xE9 pas\xF3?"),
+    React.createElement("select", { className: "input", value: causaId, disabled: busy, onChange: (e) => setCausaId(e.target.value) }, React.createElement("option", { value: "" }, "Elige la causa"), causas.map((f) => React.createElement("option", { key: f.id, value: f.id }, f.nombre))),
+    React.createElement("label", { className: "label" }, cSel && cSel.pide_nota ? "Escribe cuál es la causa" : "Detalle (opcional)"),
+    React.createElement("input", { className: "input", value: causaDet, disabled: busy, onChange: (e) => setCausaDet(e.target.value), placeholder: "Ej: cortaron el agua en el barrio" }),
+    React.createElement("button", { className: "btn-primary", style: { marginTop: 14, background: "var(--red)", borderColor: "var(--red)" }, disabled: busy || !causaOk, onClick: reportarSede }, busy ? "Reportando…" : "🚨 Reportar sede sin servicio"),
+    React.createElement("button", { className: "btn-secondary", style: { marginTop: 10 }, disabled: busy, onClick: () => {setSedeForm(false);setCausaId("");setCausaDet("");} }, "\u2190 Volver")
+    ),
+
+    !enviado && !sedeForm && (
     !equipos ? React.createElement("div", { className: "empty" }, "Cargando\u2026") :
     equipos.length === 0 ? React.createElement("div", { className: "empty" }, "No hay m\xE1quinas configuradas para esta sede.") :
     !sel ?
     React.createElement("div", null,
-    React.createElement("div", { className: "header-sub", style: { marginBottom: 10 } }, "Toca una m\xE1quina operativa para reportar una falla."),
-    equipos.map((eq) => {const parada = eq.estado === 'parada';return (
+    React.createElement("div", { className: "header-sub", style: { marginBottom: 10 } }, "Toca una m\xE1quina para reportarle una falla. Verde = operativa \xB7 amarillo = funciona pero tiene una falla \xB7 rojo = parada."),
+    equipos.map((eq) => {const parada = eq.estado === 'parada';const sm = semaforo[eq.id];const amar = !parada && !!sm && sm.color === 'amarillo';return (
         React.createElement("div", { key: eq.id, onClick: () => {if (!parada) setSel(eq);},
           style: { display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", marginBottom: 8, borderRadius: 12, border: "1px solid var(--bd)", background: "var(--sf2)", cursor: parada ? "default" : "pointer", opacity: parada ? 0.7 : 1 } },
-        React.createElement("span", { style: { width: 12, height: 12, borderRadius: "50%", background: parada ? "var(--red)" : "var(--green)", flexShrink: 0 } }),
+        React.createElement("span", { style: { width: 12, height: 12, borderRadius: "50%", background: parada ? "var(--red)" : amar ? "var(--amber)" : "var(--green)", flexShrink: 0 } }),
         React.createElement("div", { style: { flex: 1 } },
-        React.createElement("div", { style: { fontWeight: 700 } }, eq.nombre),
-        React.createElement("div", { className: "header-sub", style: { color: parada ? "var(--red)" : "var(--green)" } }, parada ? "Parada — reportada" : "Operativa")
+        React.createElement("div", { style: { fontWeight: 700 } }, eq.nombre, sm && sm.maquina_id ? React.createElement("span", { className: "header-sub", style: { fontWeight: 500 } }, " \xB7 ", sm.maquina_id) : null),
+        React.createElement("div", { className: "header-sub", style: { color: parada ? "var(--red)" : amar ? "var(--amber)" : "var(--green)" } }, parada ? "Parada — reportada" : amar ? "Con fallas — " + (sm.alerta ? sm.alerta.n + " devoluciones por “" + sm.alerta.falla + "”" : sm.reporte ? "reportada: " + (sm.reporte.descripcion || "sin descripción") : "en revisión") : "Operativa")
         ),
         !parada && React.createElement("span", { style: { color: "var(--td)" } }, "Reportar \u203A")
         ));
@@ -2221,15 +2292,24 @@ function MaquinasSheet({ sede, operador, showToast, onClose }) {
     React.createElement("div", { className: "header-sub" }, "Reportando falla de"),
     React.createElement("div", { style: { fontWeight: 800, fontSize: 18 } }, sel.nombre)
     ),
-    React.createElement("label", { className: "label" }, "Descripci\xF3n de la falla (obligatoria)"),
-    React.createElement("textarea", { className: "input", rows: "4", style: { resize: "vertical" }, value: desc, onChange: (e) => setDesc(e.target.value), placeholder: "\xBFQu\xE9 le pasa a la m\xE1quina?" }),
-    React.createElement("button", { className: "btn-primary", style: { marginTop: 14, background: "var(--red)", borderColor: "var(--red)" }, disabled: busy || !desc.trim(), onClick: reportar }, busy ? "Reportando…" : "🔌 Reportar y apagar máquina"),
-    React.createElement("button", { className: "btn-secondary", style: { marginTop: 10 }, disabled: busy, onClick: () => {setSel(null);setDesc("");} }, "\u2190 Volver")
+    fallas.length > 0 && React.createElement("div", null,
+    React.createElement("label", { className: "label" }, "\xBFQu\xE9 falla tiene?"),
+    React.createElement("select", { className: "input", value: fallaId, disabled: busy, onChange: (e) => setFallaId(e.target.value) }, React.createElement("option", { value: "" }, "Elige la falla"), fallas.map((f) => React.createElement("option", { key: f.id, value: f.id }, f.nombre)))
+    ),
+    React.createElement("label", { className: "label" }, fallas.length === 0 ? "Descripción de la falla (obligatoria)" : fSel && fSel.pide_nota ? "Escribe cuál es la falla" : "Detalle (opcional)"),
+    React.createElement("textarea", { className: "input", rows: "3", style: { resize: "vertical" }, value: desc, onChange: (e) => setDesc(e.target.value), placeholder: "\xBFQu\xE9 le pasa a la m\xE1quina?" }),
+    !(semaforo[sel.id] && semaforo[sel.id].reporte) ?
+    React.createElement("button", { className: "btn-primary", style: { marginTop: 14, background: "var(--amber)", borderColor: "var(--amber)", color: "#1a1200" }, disabled: busy || !descOk, onClick: () => reportar(false) }, busy ? "Reportando…" : "🟡 Reportar: sigue funcionando") :
+    React.createElement("div", { className: "header-sub", style: { marginTop: 12 } }, "Esta m\xE1quina ya est\xE1 reportada con falla. Si ya no puede funcionar, s\xE1cala de servicio."),
+    React.createElement("div", { className: "header-sub", style: { margin: "8px 0 0" } }, "Amarillo: la m\xE1quina atiende clientes pero necesita revisi\xF3n. Rojo: ya no puede prestar el servicio."),
+    React.createElement("button", { className: "btn-primary", style: { marginTop: 10, background: "var(--red)", borderColor: "var(--red)" }, disabled: busy || !descOk, onClick: () => reportar(true) }, busy ? "Reportando…" : "🔌 Reportar y apagar máquina"),
+    React.createElement("button", { className: "btn-secondary", style: { marginTop: 10 }, disabled: busy, onClick: () => {setSel(null);setDesc("");setFallaId("");} }, "\u2190 Volver")
     )),
 
 
 
-    !sel && !enviado && React.createElement("button", { className: "btn-secondary", style: { marginTop: 6 }, onClick: onClose }, "Cerrar")
+    !sel && !enviado && !sedeForm && !emerg && causas.length > 0 && React.createElement("button", { className: "btn-secondary", style: { marginTop: 6, borderColor: "var(--red)", color: "var(--red)" }, onClick: () => setSedeForm(true) }, "\uD83D\uDEA8 Toda la sede est\xE1 sin servicio"),
+    !sel && !enviado && !sedeForm && React.createElement("button", { className: "btn-secondary", style: { marginTop: 6 }, onClick: onClose }, "Cerrar")
     )
     ));
 
@@ -2625,7 +2705,7 @@ async function lavarCeldaBLE(operador, sede, paso) {
 }
 
 
-async function devolverBLE(operador, sede, maquina, creditos, motivo, paso) {
+async function devolverBLE(operador, sede, maquina, creditos, motivo, paso, fallaId, maquinaFalla) {
   if (!navigator.bluetooth) throw new Error("Este equipo no puede usar Bluetooth desde el POS. Usa la tablet Android con Chrome.");
   paso("Elige la máquina " + (maquina || "") + " en la lista…");
   let dev;
@@ -2647,7 +2727,7 @@ async function devolverBLE(operador, sede, maquina, creditos, motivo, paso) {
     const estado = bleTxt(await chE.readValue());
     const esAsp = /^a1\|/.test(estado);
     paso("Pidiendo autorización…");
-    const aut = await db.autorizarDevolucion(estado, operador, sede, maquina, creditos, motivo);
+    const aut = await db.autorizarDevolucion(estado, operador, sede, maquina, creditos, motivo, fallaId, maquinaFalla);
     if (!aut || !aut.ok) throw new Error(aut && aut.error || "No se autorizó la devolución.");
     paso("Cargando " + aut.ciclos + " crédito(s) en la máquina…");
     let ultimo = "";
@@ -2678,14 +2758,23 @@ function DevolucionBLESheet({ sede, operador, turno, onClose }) {
   const [ok, setOk] = useState(null);
   const [err, setErr] = useState(null);
   const [mias, setMias] = useState([]);
+  const [fallas, setFallas] = useState([]);
+  const [fallaId, setFallaId] = useState("");
+  const [maqFalla, setMaqFalla] = useState("");
+  const [nombres, setNombres] = useState({});
   const desde = turno && turno.created_at ? turno.created_at : new Date(Date.now() - 14 * 3600 * 1000).toISOString();
   const cargar = async () => {try {setMias(await db.misDevolucionesBLE(operador, desde));} catch (e) {}};
-  useEffect(() => {cargar();db.maquinasCeldaDeSede(sede).then((m) => {setMaqs(m);if (!maquina && m.length === 1) setMaquina(m[0]);}).catch(() => {});}, []);
+  useEffect(() => {cargar();db.maquinasCeldaDeSede(sede).then((m) => {setMaqs(m);if (!maquina && m.length === 1) setMaquina(m[0]);}).catch(() => {});
+    db.listFallas().then((l) => setFallas((l || []).filter((f) => f.alcance !== 'sede'))).catch(() => {});
+    db.semaforoSede(sede).then((d) => {const o = {};(d && d.equipos || []).forEach((e) => {if (e.maquina_id) o[e.maquina_id] = e.nombre;});setNombres(o);}).catch(() => {});}, []);
+  const fSel = fallas.find((f) => f.id === fallaId) || null;
+  const etiqueta = (m) => nombres[m] ? nombres[m] + " · " + m : m;
+  const motivoOk = fallas.length > 0 ? !!fSel && (!fSel.pide_nota || motivo.trim().length >= 5) : motivo.trim().length >= 5;
   const hora = (iso) => new Date(iso).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
-  const listo = !!maquina && motivo.trim().length >= 5 && (creditos === 1 || creditos === 2 || creditos === 3);
+  const listo = !!maquina && motivoOk && (creditos === 1 || creditos === 2 || creditos === 3);
   const devolver = async () => {
     if (busy || !listo) return;setBusy(true);setErr(null);setOk(null);
-    try {const r = await devolverBLE(operador, sede, maquina, creditos, motivo.trim(), setPaso);setOk(r);setMotivo("");}
+    try {const r = await devolverBLE(operador, sede, maquina, creditos, motivo.trim(), setPaso, fallaId || null, maqFalla && maqFalla !== maquina ? maqFalla : null);setOk(r);setMotivo("");setFallaId("");setMaqFalla("");}
     catch (e) {setErr(e && e.message || "No se pudo. Intenta de nuevo.");} finally
     {setBusy(false);setPaso("");cargar();}
   };
@@ -2695,7 +2784,7 @@ function DevolucionBLESheet({ sede, operador, turno, onClose }) {
     React.createElement("div", { className: "sheet", onClick: (e) => e.stopPropagation() },
     React.createElement("div", { className: "sheet-handle" }),
     React.createElement("div", { className: "card-t" }, "\u21A9\uFE0F Devoluci\xF3n de cr\xE9ditos"),
-    React.createElement("div", { className: "header-sub", style: { marginBottom: 10 } }, "Cuando la m\xE1quina le fall\xF3 al cliente, no le devuelvas tokens ni plata: c\xE1rgale los cr\xE9ditos por Bluetooth desde aqu\xED. Queda registrado a tu nombre con la m\xE1quina y el motivo."),
+    React.createElement("div", { className: "header-sub", style: { marginBottom: 10 } }, "Cuando la m\xE1quina le fall\xF3 al cliente, no le devuelvas tokens ni plata: c\xE1rgale los cr\xE9ditos por Bluetooth desde aqu\xED. Queda registrado a tu nombre con la m\xE1quina y la falla."),
     ok ?
     React.createElement("div", { style: { textAlign: "center", padding: "22px 14px", borderRadius: 16, background: "var(--green-d)", border: "2px solid var(--green)" } },
     React.createElement("div", { style: { fontSize: 54, lineHeight: 1 } }, "\u2705"),
@@ -2713,11 +2802,20 @@ function DevolucionBLESheet({ sede, operador, turno, onClose }) {
     ),
     React.createElement("label", { className: "label" }, "M\xE1quina a la que se le devuelve"),
     maqs.length > 0 ?
-    React.createElement("select", { className: "input", value: maquina, disabled: busy, onChange: (e) => setMaquina(e.target.value) }, React.createElement("option", { value: "" }, "Elige la m\xE1quina"), maqs.map((m) => React.createElement("option", { key: m, value: m }, m))) :
+    React.createElement("select", { className: "input", value: maquina, disabled: busy, onChange: (e) => setMaquina(e.target.value) }, React.createElement("option", { value: "" }, "Elige la m\xE1quina"), maqs.map((m) => React.createElement("option", { key: m, value: m }, etiqueta(m)))) :
     React.createElement("input", { className: "input", placeholder: "Nombre de la m\xE1quina (ej: BOL_ML_02)", value: maquina, onChange: (e) => setMaquina(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, "")) }),
-    React.createElement("label", { className: "label" }, "Motivo"),
-    React.createElement("input", { className: "input", placeholder: "Ej: se trag\xF3 el token y no arranc\xF3", value: motivo, disabled: busy, onChange: (e) => setMotivo(e.target.value) }),
-    React.createElement("button", { className: "btn-primary", style: { marginTop: 4 }, disabled: busy || !listo, onClick: devolver }, busy ? paso || "Un momento…" : !maquina ? "Elige la máquina" : motivo.trim().length < 5 ? "Escribe el motivo" : "🔵 Conectar y devolver " + creditos + " crédito" + (creditos > 1 ? "s" : "")),
+    React.createElement("label", { className: "label" }, fallas.length > 0 ? "¿Qué falló?" : "Motivo"),
+    fallas.length > 0 && React.createElement("select", { className: "input", value: fallaId, disabled: busy, onChange: (e) => setFallaId(e.target.value) }, React.createElement("option", { value: "" }, "Elige la falla"), fallas.map((f) => React.createElement("option", { key: f.id, value: f.id }, f.nombre))),
+    (fallas.length === 0 || fSel) && React.createElement("input", { className: "input", placeholder: fallas.length === 0 ? "Ej: se tragó el token y no arrancó" : fSel && fSel.pide_nota ? "Escribe cuál fue la falla" : "Detalle (opcional)", value: motivo, disabled: busy, onChange: (e) => setMotivo(e.target.value) }),
+    fSel && fSel.afecta_semaforo && maqs.length > 1 && React.createElement("div", null,
+    React.createElement("label", { className: "label" }, "\xBFEn cu\xE1l m\xE1quina pas\xF3 la falla?"),
+    React.createElement("select", { className: "input", value: maqFalla, disabled: busy, onChange: (e) => setMaqFalla(e.target.value) },
+    React.createElement("option", { value: "" }, "En la misma", maquina ? " (" + (nombres[maquina] || maquina) + ")" : ""),
+    maqs.filter((m) => m !== maquina).map((m) => React.createElement("option", { key: m, value: m }, etiqueta(m)))
+    ),
+    React.createElement("div", { className: "header-sub", style: { marginTop: -4, marginBottom: 8 } }, "C\xE1mbiala solo si le cargas los cr\xE9ditos en otra m\xE1quina porque la que fall\xF3 no sirve.")
+    ),
+    React.createElement("button", { className: "btn-primary", style: { marginTop: 4 }, disabled: busy || !listo, onClick: devolver }, busy ? paso || "Un momento…" : !maquina ? "Elige la máquina" : !motivoOk ? fallas.length > 0 ? !fSel ? "Elige la falla" : "Escribe cuál fue la falla" : "Escribe el motivo" : "🔵 Conectar y devolver " + creditos + " crédito" + (creditos > 1 ? "s" : "")),
     React.createElement("div", { className: "header-sub", style: { marginTop: 8 } }, "Al tocar el bot\xF3n sale la lista Bluetooth: elige la misma m\xE1quina que marcaste arriba. Si eliges otra, el sistema no la carga.")
     ),
     React.createElement("div", { className: "result-row", style: { marginTop: 14 } }, React.createElement("span", { className: "result-label", style: { fontWeight: 800 } }, "Devoluciones en tu turno"), React.createElement("span", { className: "result-value" }, mias.length, " ", React.createElement("span", { className: "header-sub" }, "(", n3, " de 3 \xB7 ", n1, " de 1)"))),

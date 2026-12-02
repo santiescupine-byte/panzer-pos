@@ -3649,7 +3649,12 @@ function VipSheet({ sede, operador, showToast, onClose, conCobro, onPendiente })
   useEffect(() => {
     if (vRes && pant === 'vender') {
       const el = document.getElementById('vip-venta-qr');
-      if (el && typeof QRCode !== 'undefined') {el.innerHTML = '';const m = VIP_MEMBRESIAS[vRes.membresia] || {};new QRCode(el, { text: JSON.stringify({ id: vRes.id, nombre: vRes.nombre, membresia: vRes.membresia, saldo: m.saldo || vRes.saldo }), width: 160, height: 160, colorDark: '#000', colorLight: '#fff', correctLevel: QRCode.CorrectLevel.M });}
+      if (el && typeof QRCode !== 'undefined') {el.innerHTML = '';const m = VIP_MEMBRESIAS[vRes.membresia] || {};
+
+        const sinTildes = (o) => JSON.stringify(o).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7E]/g, '');
+        for (const datos of [{ id: vRes.id, nombre: vRes.nombre, membresia: vRes.membresia, saldo: m.saldo || vRes.saldo }, { id: vRes.id }]) {
+          try {el.innerHTML = '';new QRCode(el, { text: sinTildes(datos), width: 160, height: 160, colorDark: '#000', colorLight: '#fff', correctLevel: QRCode.CorrectLevel.M });break;} catch (e) {el.innerHTML = '';}
+        }}
     }
   }, [vRes]);
 

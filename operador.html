@@ -154,11 +154,9 @@ const SUPABASE_URL = 'https://gmwqxqeiocjcpablxjcn.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imdtd3F4cWVpb2NqY3BhYmx4amNuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAzMzYwMDksImV4cCI6MjA5NTkxMjAwOX0.O_fSFAHUiZtDNIRShumewEqkPExITBRuxVO2qbMuzxY';
 
 
-
 const API_URL = 'https://script.google.com/macros/s/AKfycbyANxSp6rnaIY9UZxHlT3TzENnxpmbS8oDtUSxYZ5TTmgvDdhshQS2KZ2XAaS7AmnAq/exec';
 
 
-const CORREO_REPORTES = 'info@kemilabo.com';
 
 const DEMO_MODE = !(SUPABASE_URL && SUPABASE_ANON_KEY);
 const sb = DEMO_MODE ? null : supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -267,22 +265,21 @@ const db = {
     return DEMO_CONFIG;
   },
 
+
+
   async enviarChequeo({ sede, operador, items, descuadres, base }) {
     const fecha = new Date().toISOString();
-
-    try {await this.guardarChequeo({ sede, operador, fecha, base_recibida: base || 0, total_items: items.length, n_descuadres: descuadres.length, descuadres });} catch (e) {}
-
-    return apiPost('chequeoInventario', {
-      sede, operador, correo: CORREO_REPORTES, fecha,
-      total_items: items.length, base_recibida: base || 0,
-      descuadres
-    });
+    for (let i = 0; i < 3; i++) {
+      try {await this.guardarChequeo({ sede, operador, fecha, base_recibida: base || 0, total_items: items.length, n_descuadres: descuadres.length, descuadres });return { success: true };}
+      catch (e) {if (i < 2) await new Promise((r) => setTimeout(r, 1500));}
+    }
+    return { success: false };
   },
 
   async enviarChequeoCierre({ sede, operador, total, descuadres }) {
     const fecha = new Date().toISOString();
     await this.guardarChequeo({ sede, operador, fecha, base_recibida: 0, total_items: total, n_descuadres: descuadres.length, descuadres, tipo: 'cierre' });
-    try {Promise.resolve(apiPost('chequeoInventario', { sede: sede + ' (INVENTARIO DE CIERRE)', operador, correo: CORREO_REPORTES, fecha, total_items: total, base_recibida: 0, descuadres })).catch(() => {});} catch (e) {}
+
     return { success: true };
   },
 
@@ -1458,12 +1455,15 @@ function ChequeoInventario({ productos, sede, operador, showToast, onCancelar, o
       const contado = Number(counts[p.id]);const sistema = Number(p.stock) || 0;
       if (contado !== sistema) descuadres.push({ nombre: p.nombre, sistema, contado, diferencia: contado - sistema });
     });
+    let okInv = false;
     try {
       const items = productos.map((p) => ({ nombre: p.nombre, sistema: Number(p.stock) || 0, contado: Number(counts[p.id]) }));
-      await db.enviarChequeo({ sede, operador, items, descuadres, base: baseNum });
+      const r = await db.enviarChequeo({ sede, operador, items, descuadres, base: baseNum });
+      okInv = !!(r && r.success);
     } catch (e) {}
     setBusy(false);
-    showToast("Inventario enviado", "ok");
+
+    showToast(okInv ? "Inventario enviado" : "Sin conexión: el inventario NO se guardó. Avísale a tu supervisor.", okInv ? "ok" : "err");
     onListo();
   };
 

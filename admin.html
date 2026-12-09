@@ -1102,6 +1102,22 @@ const db = {
     if (error) throw error;return data || [];
   },
 
+
+  async turnosHistorial() {
+    if (DEMO_MODE) return [];
+    const { data, error } = await sb.from('turnos_config_historial').select('*').order('hasta');if (error) return [];return data || [];
+  },
+  async turnosCambioProgramar(c) {
+    if (DEMO_MODE) return { ok: false, error: "En el modo de práctica no se cambia la rotación" };
+    const { data, error } = await sb.rpc('turnos_cambio_programar', { p_sede: c.sede, p_desde: c.desde, p_empleados: c.empleados, p_ciclo: c.ciclo,
+      p_plantilla: c.plantilla, p_promedio_dias: c.promedio || null, p_borrar_excepciones: !!c.borrarExc, p_quien: c.quien || null });
+    if (error) throw error;return data;
+  },
+  async turnosCambioCancelar(sede, quien) {
+    if (DEMO_MODE) return { ok: false, error: "En el modo de práctica no se cambia la rotación" };
+    const { data, error } = await sb.rpc('turnos_cambio_cancelar', { p_sede: sede, p_quien: quien || null });if (error) throw error;return data;
+  },
+
   async turnosHoras(desde, hasta, sede) {
     if (DEMO_MODE) return [];
     const { data, error } = await sb.rpc('turnos_horas', { p_desde: desde, p_hasta: hasta, p_sede: sede || null });
@@ -2396,6 +2412,7 @@ function Sedes({ showToast }) {
 
 
 
+
 const NOM = {
   smmlv: { 2025: 1423500, 2026: 1750905 }, aux: { 2025: 200000, 2026: 249095 },
   jornadaTurno: 8, extrasFijasPlanilla: 12, arl: 0.00522,
@@ -2444,14 +2461,15 @@ function nomCalcular(emp, turnos, desde, hasta, op) {
   const prom = metodo === 'semana' && op.promedio && op.promedio.dias > 0 && op.promedio.desde ? op.promedio : null;
   const diaN = (iso) => {const [y, m, d] = iso.split('-').map(Number);return Math.round(Date.UTC(y, m - 1, d) / 86400000);};
   for (const x of lista) {
-    const blq = prom ? 'b' + Math.floor((diaN(x.t.fecha) - diaN(prom.desde)) / prom.dias) : null;
+
+    const blq = prom && x.t.fecha >= prom.desde ? 'b' + Math.floor((diaN(x.t.fecha) - diaN(prom.desde)) / prom.dias) : null;
     const enPer = x.t.fecha >= desde && x.t.fecha <= hasta;
     const fila = { fecha: x.t.fecha, desde: String(x.t.desde).slice(0, 5), hasta: String(x.t.hasta || '').slice(0, 5), horas: x.hs, sede: x.t.sede || '', tipos: {}, valor: 0, cubreA: x.t.cubreA || '' };
     const n = Math.round(x.hs * 2);
     for (let k = 0; k < n; k++) {
       const t = new Date(x.ini.getTime() + k * 1800000),iso = nomISO(t),ley = nomLey(iso),sem = nomLunes(t);
-      let extra = !prom && k * 0.5 >= NOM.jornadaTurno;
-      if (prom) {if ((ordSem[blq] || 0) >= ley.semana * prom.dias / 7 - 1e-6) extra = true;else ordSem[blq] = (ordSem[blq] || 0) + 0.5;} else
+      let extra = !blq && k * 0.5 >= NOM.jornadaTurno;
+      if (blq) {if ((ordSem[blq] || 0) >= ley.semana * prom.dias / 7 - 1e-6) extra = true;else ordSem[blq] = (ordSem[blq] || 0) + 0.5;} else
       if (metodo === 'semana' && !extra) {if ((ordSem[sem] || 0) >= ley.semana) extra = true;else ordSem[sem] = (ordSem[sem] || 0) + 0.5;}
       const h = t.getHours() + t.getMinutes() / 60,noche = h >= ley.nocheDesde || h < 6;
       const domingo = t.getDay() === 0,fest = nomEsFestivo(iso) || domingo && !emp.descanso_pactado;
@@ -2526,6 +2544,20 @@ function nomRotacion(franjas, personas, bloques) {
   if (franjas === 2 && personas === 4) return { patron: ['M', 'M', 'T', 'T', '-', '-', '-', '-'], desfase: 2, texto: "2 mañanas, 2 tardes y 4 descansos. Se repite cada 8 días." };
   return null;
 }
+
+function nomFranjasDe(plantilla) {return (plantilla || []).some((d) => (d && d.franjas || []).some((f) => {const h = parseInt(String(f.desde || '').slice(0, 2), 10);const fin2 = parseInt(String(f.hasta || '').slice(0, 2), 10);return h >= 18 || fin2 <= 6;})) ? 3 : 2;}
+
+function nomPlantillaDeRotacion(rot, personas) {const L = rot.patron.length,out = [];
+  for (let d = 0; d < L; d++) {const fr = [];
+    ['M', 'T', 'N'].forEach((e) => {for (let p = 0; p < personas; p++) if (rot.patron[(d + rot.desfase * p) % L] === e) fr.push({ pos: p, desde: NOM_FR[e].desde, hasta: NOM_FR[e].hasta, horas: 8 });});
+    out.push({ franjas: fr });}
+  return out;}
+
+function nomArranque(rot, p) {const L = rot.patron.length,i = rot.desfase * p % L,NB = { M: "mañana", T: "tarde", N: "noche" };
+  const e0 = rot.patron[i];let n = 0;while (n < L && rot.patron[(i + n) % L] === e0) n++;
+  let j = n;while (j < L && rot.patron[(i + j) % L] === '-') j++;const sig = rot.patron[(i + j) % L];
+  if (e0 === '-') return "Descansa " + n + " día" + (n > 1 ? "s" : "") + " y entra en " + NB[sig];
+  return "Empieza con " + n + " día" + (n > 1 ? "s" : "") + " de " + NB[e0] + (sig && sig !== e0 ? "; después del descanso pasa a " + NB[sig] : "");}
 function nomLunesISO(iso) {const [y, m, d] = iso.split('-').map(Number);return nomLunes(new Date(y, m - 1, d, 12));}
 
 function nomTurnosDeRotacion(rot, persona, inicio, dias) {
@@ -2553,12 +2585,12 @@ function SimuladorPersonas({ cfg, sede, onClose }) {
   const hoy = isoDia(new Date());const lunesAct = nomLunesISO(hoy);
   const inicio = sumaDias(lunesAct, -56),fin = sumaDias(lunesAct, -1);
   const plant = cfg.plantilla || [];
-  const franjas = plant.some((d) => (d && d.franjas || []).some((f) => {const h = parseInt(String(f.desde || '').slice(0, 2), 10);const fin2 = parseInt(String(f.hasta || '').slice(0, 2), 10);return h >= 18 || fin2 <= 6;})) ? 3 : 2;
+  const franjas = nomFranjasDe(plant);
   const hoyN = (cfg.empleados || []).filter(Boolean).length;
   const [n, setN] = useState(hoyN === 3 && franjas === 3 ? 4 : hoyN === 2 && franjas === 2 ? 3 : hoyN);
   const [pacto, setPacto] = useState(false);
-  const [bloques, setBloques] = useState(false);
-  const [promediar, setPromediar] = useState(false);
+  const [bloques, setBloques] = useState(true);
+  const [promediar, setPromediar] = useState(true);
   useEffect(() => {let vivo = true;
     db.turnosRango(sumaDias(inicio, -7), fin, sede).then((ts) => {if (vivo) setReal(ts || []);}).catch(() => {if (vivo) setReal([]);});
     return () => {vivo = false;};}, [sede]);
@@ -2682,10 +2714,180 @@ function SimuladorPersonas({ cfg, sede, onClose }) {
     React.createElement("span", null, "Con turnos de 8 horas no se puede dar 42 exactas todas las semanas: salen semanas de 40 y de vez en cuando una de 48. Esa semana deja ", React.createElement("b", null, "6 horas extras"), ", salvo que se pueda promediar por ser trabajo por turnos: marca la casilla \u201CPromediar las semanas\u201D para ver c\xF3mo queda.")
     )
     ),
-    React.createElement("div", { className: "card", style: { fontSize: 12.5, background: "var(--sf2)" } }, "Para aplicar una rotaci\xF3n nueva en una fecha (por ejemplo desde enero) falta guardar la rotaci\xF3n actual como historial, para que los meses ya pasados no cambien. Eso se activa cuando decidas el cambio."
-
+    React.createElement("div", { className: "card", style: { fontSize: 12.5, background: "var(--sf2)" } }, "Esto solo simula. Para aplicar la rotaci\xF3n por bloques desde una fecha, entra a ",
+    React.createElement("b", null, "\u2699\uFE0F Ciclo \u2192 \uD83D\uDC65 Cambiar el n\xFAmero de personas"), ": los d\xEDas anteriores a esa fecha conservan la rotaci\xF3n de hoy."
     ),
     React.createElement("div", { className: "modal-actions" }, React.createElement("button", { className: "btn btn-amber", onClick: onClose }, "Cerrar"))
+    )
+    ));
+
+}
+
+
+
+
+
+
+
+const nomFechaLarga = (iso) => {const d = new Date(iso + 'T12:00:00');return ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"][d.getDay()] + " " + d.getDate() + " de " + MES_NOM[d.getMonth()].toLowerCase() + (d.getFullYear() !== new Date().getFullYear() ? " de " + d.getFullYear() : "");};
+
+function nomEmpalme(rot, nombres, fecha, previos) {
+  const L = rot.patron.length,out = [],k = (s) => String(s || '').trim().toLowerCase(),corto = (s) => String(s || '').trim().split(' ')[0];
+  const ms = (iso, hm) => {const [y, m, d] = iso.split('-').map(Number);const [h, mi] = String(hm).slice(0, 5).split(':').map(Number);return new Date(y, m - 1, d, h, mi || 0).getTime();};
+  nombres.forEach((nm, p) => {if (!nm) return;
+    const mios = (previos || []).filter((t) => k(t.empleado) === k(nm));if (!mios.length) return;
+
+    let d0 = 0;while (d0 < L && rot.patron[(d0 + rot.desfase * p) % L] === '-') d0++;
+    const e = rot.patron[(d0 + rot.desfase * p) % L];if (!NOM_FR[e]) return;
+    const entra = ms(sumaDias(fecha, d0), NOM_FR[e].desde);
+    const sale = Math.max(...mios.map((t) => ms(t.fecha, t.desde) + (Number(t.horas) || horasEntre(t.desde, t.hasta)) * 3600000));
+    const gap = (entra - sale) / 3600000;
+    if (gap < 10) {const s = new Date(sale);const cuando = DIA_CORTO[s.getDay()].toLowerCase() + " " + s.getDate() + " a las " + String(s.getHours()).padStart(2, '0') + ":" + String(s.getMinutes()).padStart(2, '0');
+      out.push({ grave: true, txt: corto(nm) + " sale de turno el " + cuando + " y " + (gap <= 0 ? "la rotación nueva lo pone a entrar a esa misma hora" : "vuelve a entrar solo " + Math.round(gap) + " horas después") + "." });}
+
+    const dias = new Set(mios.map((t) => t.fecha));let antes = 0;while (antes < 10 && dias.has(sumaDias(fecha, -1 - antes))) antes++;
+    let nuevos = 0;while (nuevos < L && rot.patron[(nuevos + rot.desfase * p) % L] !== '-') nuevos++;
+    if (antes > 0 && nuevos > 0 && antes + nuevos > 6) out.push({ grave: false, txt: corto(nm) + " completaría " + (antes + nuevos) + " días seguidos sin descanso (" + antes + " de la rotación de hoy y " + nuevos + " de la nueva)." });
+  });
+  return out;}
+function nomPermutaciones(a) {if (a.length <= 1) return [a.slice()];const out = [];
+  a.forEach((x, i) => {nomPermutaciones(a.slice(0, i).concat(a.slice(i + 1))).forEach((r) => out.push([x].concat(r)));});return out;}
+function CambioPersonas({ cfg, sede, emps, quien, showToast, onClose, onHecho }) {
+  const franjas = nomFranjasDe(cfg.plantilla);
+  const hoyNombres = (cfg.empleados || []).map((x) => String(x || '').trim()).filter(Boolean);
+  const hoyN = hoyNombres.length;
+  const opciones = [2, 3, 4].filter((k) => !!nomRotacion(franjas, k, true));
+  const [n, setN] = useState(opciones.find((k) => k > hoyN) || opciones[opciones.length - 1] || 0);
+  const rot = n ? nomRotacion(franjas, n, true) : null;
+  const hoy = isoDia(new Date());
+  const [fecha, setFecha] = useState(() => {const d = new Date();return d.getDate() < 16 ? isoDia(new Date(d.getFullYear(), d.getMonth(), 16)) : isoDia(new Date(d.getFullYear(), d.getMonth() + 1, 1));});
+  const [nombres, setNombres] = useState(hoyNombres.slice(0, 4));
+  const lista = [...Array(n).keys()].map((i) => nombres[i] || "");
+  const setNombre = (i, v) => setNombres((a) => {const b = [...Array(Math.max(n, a.length)).keys()].map((j) => a[j] || "");b[i] = v;return b;});
+  const [prom, setProm] = useState(true);
+  const [borrar, setBorrar] = useState(true);
+  const [previos, setPrevios] = useState(null);
+  const [excs, setExcs] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const fechaOk = /^\d{4}-\d{2}-\d{2}$/.test(fecha || "") && fecha >= hoy && fecha <= sumaDias(hoy, 120);
+  useEffect(() => {setPrevios(null);setExcs(null);if (!fechaOk) return;let vivo = true;
+    Promise.all([db.turnosRango(sumaDias(fecha, -10), sumaDias(fecha, -1), sede), db.listExcepciones(sede, fecha, '2999-12-31')]).
+    then(([t, e]) => {if (vivo) {setPrevios(t || []);setExcs(e || []);}}).catch(() => {if (vivo) {setPrevios([]);setExcs([]);}});
+    return () => {vivo = false;};}, [fecha, sede]);
+  const k = (s) => String(s || '').trim().toLowerCase();
+  const completos = lista.every(Boolean) && new Set(lista.map(k)).size === n;
+  const repetido = lista.filter(Boolean).length !== new Set(lista.filter(Boolean).map(k)).size;
+  const per = rot ? nomPeriodoRotacion(rot) : 0;
+  const hCiclo = rot ? rot.patron.slice(0, per).filter((e) => e !== '-').length * 8 : 0;
+  const avisos = rot && completos && previos ? nomEmpalme(rot, lista, fecha, previos) : [];
+  const peso = (a) => a.reduce((s, x) => s + (x.grave ? 10 : 1), 0);
+
+  const mejor = (() => {if (!rot || !completos || !previos || !avisos.length) return null;let best = null,bp = peso(avisos);
+    nomPermutaciones(lista).forEach((o) => {const p = peso(nomEmpalme(rot, o, fecha, previos));if (p < bp) {bp = p;best = o;}});return best;})();
+  const salen = hoyNombres.filter((x) => !lista.some((y) => k(y) === k(x)));
+  const diasAntes = [3, 2, 1].map((i) => sumaDias(fecha || hoy, -i));
+  const diasNuevos = rot ? [...Array(rot.patron.length).keys()] : [];
+  const letraVieja = (nm, f) => {const t = (previos || []).filter((x) => x.fecha === f && k(x.empleado) === k(nm));if (!t.length) return null;
+    const e = ["M", "T", "N"][franjaDe(t[0].desde)];const h = Number(t[0].horas) || 0;return { e, h, tit: hhmmCorto(t[0].desde) + "–" + hhmmCorto(t[0].hasta) };};
+  const cab = (f) => {const d = new Date(f + 'T12:00:00');return React.createElement("span", null, ["D", "L", "M", "X", "J", "V", "S"][d.getDay()], React.createElement("br", null), React.createElement("span", { style: { fontWeight: 400 } }, d.getDate()));};
+  const programar = async () => {
+    if (!rot || !completos || !fechaOk) return;
+    const hayExc = (excs || []).length > 0;
+    if (!confirm(sede + ": desde el " + nomFechaLarga(fecha) + " rota con " + n + " personas por bloques.\n\n" + (fecha > hoy ? "Hasta el día anterior sigue la rotación de hoy. " : "Aplica desde hoy mismo. ") + "Los días ya pasados no cambian." + (hayExc && borrar ? "\nSe borran " + excs.length + " cambio(s) de día guardados desde esa fecha." : "") + "\n\n¿Programar el cambio?")) return;
+    setBusy(true);
+
+    try {const r = await db.turnosCambioProgramar({ sede, desde: fecha, empleados: lista, ciclo: rot.patron.length,
+        plantilla: nomPlantillaDeRotacion(rot, n), promedio: prom ? per : null, borrarExc: hayExc && borrar, quien });
+      if (!r || !r.ok) {showToast(r && r.error || "No se pudo programar el cambio", "err");return;}
+      showToast(fecha > hoy ? "Cambio programado para el " + nomFechaLarga(fecha) + " ✓" : "Rotación nueva aplicada ✓", "ok");onHecho();}
+    catch (e) {showToast("" + (e.message || e), "err");} finally {setBusy(false);}
+  };
+  const celda = { textAlign: "center", padding: "4px 3px", fontWeight: 700, minWidth: 22 };
+  return (
+    React.createElement("div", { className: "modal-bg", onClick: () => !busy && onClose() },
+    React.createElement("div", { className: "modal", onClick: (e) => e.stopPropagation(), style: { maxWidth: 860, maxHeight: "92vh", overflowY: "auto" } },
+    React.createElement("div", { className: "modal-t" }, "\uD83D\uDC65 Cambiar el n\xFAmero de personas \xB7 ", sede),
+    React.createElement("div", { className: "muted", style: { marginTop: -6, marginBottom: 12, fontSize: 13 } }, "Hoy rotan ",
+    React.createElement("b", null, hoyN, " personas"), " y la sede cubre ", React.createElement("b", null, franjas * 8, " horas al d\xEDa"), ". Aqu\xED armas la rotaci\xF3n nueva por bloques y eliges desde qu\xE9 d\xEDa empieza. ", React.createElement("b", null, "Hasta el d\xEDa anterior sigue la rotaci\xF3n de hoy y los d\xEDas ya pasados no cambian.")
+    ),
+    !rot ? React.createElement("div", { className: "card", style: { fontSize: 13 } }, "Para esta sede no hay una rotaci\xF3n por bloques disponible.") : React.createElement(React.Fragment, null,
+    React.createElement("div", { style: { display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 12 } },
+    React.createElement("div", null, React.createElement("label", { className: "label" }, "Personas en la rotaci\xF3n"),
+    React.createElement("div", { style: { display: "flex", gap: 6 } }, opciones.map((o) => React.createElement("button", { key: o, className: "btn btn-sm " + (n === o ? 'btn-amber' : 'btn-ghost'), onClick: () => setN(o) }, o, o === hoyN ? " · hoy" : "")))),
+    React.createElement("div", null, React.createElement("label", { className: "label" }, "Empieza el"),
+    React.createElement("input", { className: "input", style: { margin: 0 }, type: "date", min: hoy, value: fecha, onChange: (e) => setFecha(e.target.value) })),
+    fechaOk && React.createElement("div", { className: "muted", style: { fontSize: 13, paddingBottom: 8 } }, fecha === hoy ? "Hoy mismo" : nomFechaLarga(fecha))
+    ),
+    !fechaOk && React.createElement("div", { className: "card", style: { fontSize: 13, borderColor: "var(--red)", marginBottom: 12 } }, "Elige una fecha de hoy en adelante (m\xE1ximo 4 meses)."),
+    React.createElement("div", { className: "card", style: { marginBottom: 12, fontSize: 13 } },
+    React.createElement("b", null, rot.texto), " Cada persona trabaja ", hCiclo, " horas por cada ", per, " d\xEDas: ", React.createElement("b", null, (Math.round(hCiclo * 7 / per * 10) / 10).toLocaleString("es-CO"), " horas a la semana en promedio"), ", con turnos de 8 horas."
+    ),
+
+    React.createElement("label", { className: "label" }, "Qui\xE9n va en cada puesto"),
+    React.createElement("div", { className: "muted", style: { fontSize: 12.5, marginTop: -4, marginBottom: 6 } }, "El puesto define con qu\xE9 turno arranca cada uno el ", fechaOk ? nomFechaLarga(fecha) : "primer día", ". Despu\xE9s todos pasan por lo mismo."),
+    lista.map((nm, i) =>
+    React.createElement("div", { key: i, style: { display: "flex", gap: 8, alignItems: "center", marginBottom: 6, flexWrap: "wrap" } },
+    React.createElement("span", { className: "pill", style: { background: COLOR_EMP[i % COLOR_EMP.length] + "22", color: COLOR_EMP[i % COLOR_EMP.length], fontWeight: 800, flexShrink: 0 } }, i + 1),
+    React.createElement("select", { className: "select", style: { margin: 0, flex: "1 1 220px" }, value: nm, onChange: (e) => setNombre(i, e.target.value) },
+    React.createElement("option", { value: "" }, "\u2014 Elige empleado \u2014"),
+    (emps || []).filter((e) => e.activo !== false).map((e) => React.createElement("option", { key: e.id, value: e.nombre }, e.nombre)),
+    nm && !(emps || []).some((e) => e.activo !== false && e.nombre === nm) && React.createElement("option", { value: nm }, nm, " (no est\xE1 en Empleados)")
+    ),
+    React.createElement("span", { className: "muted", style: { fontSize: 12.5, flex: "1 1 240px" } }, nomArranque(rot, i))
+    )),
+    repetido && React.createElement("div", { style: { color: "var(--red)", fontSize: 13, marginBottom: 6 } }, "Hay una persona repetida."),
+    salen.length > 0 && completos && React.createElement("div", { className: "muted", style: { fontSize: 12.5, marginBottom: 6 } }, "Sale", salen.length > 1 ? "n" : "", " de la rotaci\xF3n de esta sede: ", salen.join(", "), "."),
+
+    completos && avisos.length > 0 && React.createElement("div", { className: "card", style: { margin: "10px 0", fontSize: 13, borderColor: avisos.some((a) => a.grave) ? "var(--red)" : "var(--amber)" } },
+    React.createElement("b", null, "Ojo con el empalme entre las dos rotaciones:"),
+    React.createElement("ul", { style: { margin: "6px 0 0 18px", padding: 0 } }, avisos.map((a, i) => React.createElement("li", { key: i, style: { color: a.grave ? "var(--red)" : "inherit" } }, a.txt))),
+    mejor ? React.createElement("div", { style: { marginTop: 8 } }, React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => setNombres(mejor) }, "\u2195 Acomodar el orden para evitarlo"), " ", React.createElement("span", { className: "muted", style: { fontSize: 12 } }, "Mismas personas, en otro puesto.")) :
+    React.createElement("div", { className: "muted", style: { fontSize: 12, marginTop: 6 } }, "Con estas personas y esta fecha no hay un orden mejor. Puedes mover la fecha uno o dos d\xEDas, o arreglar ese d\xEDa con el \u270E del cuadro.")
+    ),
+
+    completos && fechaOk && React.createElement("div", { style: { marginTop: 10 } },
+    React.createElement("div", { style: { fontWeight: 800, marginBottom: 4 } }, "C\xF3mo queda"),
+    React.createElement("div", { style: { overflowX: "auto", marginBottom: 6 } },
+    React.createElement("table", { className: "tbl", style: { fontSize: 12 } },
+    React.createElement("thead", null, React.createElement("tr", null, React.createElement("th", null, "Persona"),
+    diasAntes.map((f) => React.createElement("th", { key: f, style: { ...celda, fontWeight: 700, color: "var(--td)" } }, cab(f))),
+    React.createElement("th", { style: { padding: 0, width: 3, background: "var(--amber)" } }),
+    diasNuevos.map((d) => React.createElement("th", { key: d, style: { ...celda } }, cab(sumaDias(fecha, d)))))),
+    React.createElement("tbody", null,
+    lista.map((nm, p) => React.createElement("tr", { key: p }, React.createElement("td", { style: { fontWeight: 700, whiteSpace: "nowrap", color: COLOR_EMP[p % COLOR_EMP.length] } }, String(nm).split(' ')[0]),
+    diasAntes.map((f) => {const v = letraVieja(nm, f);return React.createElement("td", { key: f, title: v ? v.tit : "", style: { ...celda, color: "var(--td)", opacity: .75 } }, previos === null ? "…" : v ? v.e + (v.h > 8 ? "¹²" : "") : "·");}),
+    React.createElement("td", { style: { padding: 0, width: 3, background: "var(--amber)" } }),
+    diasNuevos.map((d) => {const e = rot.patron[(d + rot.desfase * p) % rot.patron.length];const f = NOM_FR[e];
+      return React.createElement("td", { key: d, style: { ...celda, color: f ? f.c : "var(--td)", background: f ? f.c + "18" : "transparent" } }, e === '-' ? "·" : e);}))),
+    salen.map((nm) => React.createElement("tr", { key: "s" + nm }, React.createElement("td", { className: "muted", style: { whiteSpace: "nowrap" } }, String(nm).split(' ')[0], " (sale)"),
+    diasAntes.map((f) => {const v = letraVieja(nm, f);return React.createElement("td", { key: f, title: v ? v.tit : "", style: { ...celda, color: "var(--td)", opacity: .75 } }, v ? v.e + (v.h > 8 ? "¹²" : "") : "·");}),
+    React.createElement("td", { style: { padding: 0, width: 3, background: "var(--amber)" } }), diasNuevos.map((d) => React.createElement("td", { key: d }))))
+    )
+    )
+    ),
+    React.createElement("div", { className: "muted", style: { fontSize: 12, marginBottom: 10 } }, "A la izquierda de la raya, los 3 \xFAltimos d\xEDas de la rotaci\xF3n de hoy (\xB9\xB2 = turno de 12 horas). A la derecha, el ciclo completo de la rotaci\xF3n nueva (", rot.patron.length, " d\xEDas), que despu\xE9s se repite. M = ma\xF1ana 6\u20132 \xB7 T = tarde 2\u201310", franjas === 3 ? " · N = noche 10–6" : "", " \xB7 \u201C\xB7\u201D = descanso.")
+    ),
+
+    React.createElement("div", { className: "card", style: { marginBottom: 10, fontSize: 13 } },
+    React.createElement("label", { style: { display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer" } },
+    React.createElement("input", { type: "checkbox", checked: prom, onChange: (e) => setProm(e.target.checked), style: { marginTop: 3 } }),
+    React.createElement("span", null, React.createElement("b", null, "En la n\xF3mina, promediar las horas por ciclo de ", per, " d\xEDas"), " (trabajo por turnos)",
+    React.createElement("div", { className: "muted", style: { fontSize: 12.5, marginTop: 2 } }, prom ?
+    "Solo es hora extra lo que pase de " + hCiclo + " horas en cada ciclo de " + per + " días. Con esta rotación no quedan extras de fondo." :
+    "Sin marcar, la nómina cuenta cada semana de lunes a domingo por separado y paga extras en las semanas largas, aunque la siguiente sea corta."))
+    )
+    ),
+    fechaOk && (excs || []).length > 0 && React.createElement("div", { className: "card", style: { marginBottom: 10, fontSize: 13, borderColor: "var(--amber)" } }, "Desde esa fecha hay ",
+    React.createElement("b", null, excs.length, " d\xEDa", excs.length > 1 ? "s" : "", " con cambio guardado"), " (", excs.slice(0, 8).map((e) => Number(e.fecha.slice(8)) + "/" + e.fecha.slice(5, 7)).join(", "), excs.length > 8 ? "…" : "", "). Se hicieron para la rotaci\xF3n de hoy y mandan sobre la nueva.",
+    React.createElement("label", { style: { display: "flex", gap: 8, alignItems: "center", cursor: "pointer", marginTop: 6 } },
+    React.createElement("input", { type: "checkbox", checked: borrar, onChange: (e) => setBorrar(e.target.checked) }), " Borrarlos para que mande la rotaci\xF3n nueva ", React.createElement("span", { className: "muted" }, "(si cancelas el cambio, vuelven)")
+    )
+    )
+    ),
+    React.createElement("div", { className: "modal-actions" },
+    React.createElement("button", { className: "btn btn-ghost", disabled: busy, onClick: onClose }, "Cancelar"),
+    rot && React.createElement("button", { className: "btn btn-amber", disabled: busy || !completos || !fechaOk || previos === null, onClick: programar }, busy ? "Guardando…" : fecha === hoy ? "Aplicar desde hoy" : "Programar el cambio")
+    )
     )
     ));
 
@@ -2770,6 +2972,9 @@ function Nomina({ showToast, quien, token0 }) {
   const [presF, setPresF] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
+
+  const [rotCfgs, setRotCfgs] = useState([]);
+  useEffect(() => {let vivo = true;db.listTurnosConfig().then((c) => {if (vivo) setRotCfgs(c || []);}).catch(() => {});return () => {vivo = false;};}, [token]);
   const [y, m] = mes.split('-').map(Number);
   const desde = mes + (q === 1 ? '-01' : '-16');
   const hasta = q === 1 ? mes + '-15' : isoDia(new Date(y, m, 0));
@@ -2912,6 +3117,10 @@ function Nomina({ showToast, quien, token0 }) {
     return { v: p.activo !== false && p.fecha <= hasta ? Math.min(saldoAntes(p), Number(p.cuota) || 0) : 0, manual: false };};
   const presVivos = (nm) => (presDe[nm] || []).filter((p) => p.activo !== false && saldoAntes(p) > 0);
   const conTurnos = (nm) => turnosLiq(nm).some((t) => t.fecha >= desde && t.fecha <= hasta) || novEnPer(nm).length > 0;
+
+  const promDe = (nm) => {const kk = String(nm || '').trim().toLowerCase();
+    const c = (rotCfgs || []).find((c) => Number(c.promedio_dias) > 0 && c.promedio_desde && c.promedio_desde <= hasta && (c.empleados || []).some((x) => String(x || '').trim().toLowerCase() === kk));
+    return c ? { dias: Number(c.promedio_dias), desde: c.promedio_desde, sede: c.sede } : null;};
   const nombres = [];(data.empleados || []).forEach((e) => {if (e.incluir !== false) nombres.push(e.empleado);});
 
   (data.activos || []).forEach((a) => {if (a.rol === 'cajero' && !cfgDe[a.nombre] && !nombres.includes(a.nombre) && conTurnos(a.nombre)) nombres.push(a.nombre);});
@@ -2930,7 +3139,9 @@ function Nomina({ showToast, quien, token0 }) {
     const bf = Math.round((Number(c.bono_fijo) || 0) * (diasBono / 15)),bv = Number(e.bonificacion) || 0;
     const pres = (presDe[nm] || []).map((p) => {const q = cuotaDe(nm, p);return { id: p.id, concepto: p.concepto || "Préstamo", cuota: q.v, manual: q.manual, saldoAntes: saldoAntes(p), saldoDespues: saldoAntes(p) - q.v };}).filter((x) => x.cuota > 0);
     const cuotaTot = pres.reduce((a, x) => a + x.cuota, 0),otros = Number(e.deuda) || 0;
-    const r = nomCalcular(c, ts, desde, hasta, { metodo, bonifSalarial: bonSal, dias: e.dias, bonificacion: bf + bv, deuda: otros + cuotaTot, nov: nv });
+    const pt = promDe(nm);
+    const r = nomCalcular(c, ts, desde, hasta, { metodo, bonifSalarial: bonSal, dias: e.dias, bonificacion: bf + bv, deuda: otros + cuotaTot, nov: nv, promedio: pt });
+    r.promTurnos = metodo === 'semana' && pt ? pt : null;
     const cs = {};(r.turnos.length ? r.turnos : (turnosDe[nm] || []).filter((t) => t.fecha >= desde && t.fecha <= hasta)).forEach((t) => {if (t.sede) cs[t.sede] = (cs[t.sede] || 0) + 1;});
     return { ...r, bonoFijo: bf, bonifVar: bv, deudaOtros: otros, cuotaPrestamos: cuotaTot, prestamos: pres, sede: (Object.entries(cs).sort((a, b) => b[1] - a[1])[0] || [""])[0], sinCfg: !cfgDe[nm], cfg: cfgDe[nm] || null };
   }).sort((a, b) => (a.sede || "zz").localeCompare(b.sede || "zz") || a.empleado.localeCompare(b.empleado));
@@ -3031,6 +3242,7 @@ function Nomina({ showToast, quien, token0 }) {
       f.sinCfg && React.createElement("span", { className: "pill pill-off", style: { marginLeft: 4 } }, "sin datos"),
       f.tipo && f.tipo !== 'nomina' && React.createElement("span", { className: "pill pill-token", style: { marginLeft: 4 } }, f.tipo === 'servicios' ? "prest. servicios" : "prácticas"),
       f.avisos && f.avisos.length > 0 && React.createElement("span", { title: f.avisos.join("\n"), style: { marginLeft: 4, cursor: "help" } }, "\u26A0"),
+      f.promTurnos && React.createElement("span", { className: "pill pill-token", style: { marginLeft: 4, cursor: "help" }, title: "Trabajo por turnos: desde el " + f.promTurnos.desde + " las horas se promedian por ciclo de " + f.promTurnos.dias + " días. Solo es extra lo que pase de la jornada en promedio." }, "\u2696 promedio ", f.promTurnos.dias, " d\xEDas"),
       React.createElement("div", { style: { display: "flex", gap: 4, marginTop: 3, paddingLeft: 6, flexWrap: "wrap" } },
       React.createElement("button", { className: "btn btn-ghost btn-sm", style: { fontSize: 11, padding: "1px 6px" }, title: "Incapacidades, vacaciones, ausencias, reemplazos", onClick: () => abrirNov(f.empleado) }, "\uD83D\uDCCB Novedades", novEnPer(f.empleado).length ? " (" + novEnPer(f.empleado).length + ")" : ""),
       React.createElement("button", { className: "btn btn-ghost btn-sm", style: { fontSize: 11, padding: "1px 6px" }, title: "Pr\xE9stamos y cuota por quincena", onClick: () => abrirPres(f.empleado) }, "\uD83D\uDCB3 Pr\xE9stamos", presVivos(f.empleado).length ? " (" + presVivos(f.empleado).length + ")" : "")
@@ -3120,6 +3332,7 @@ function Nomina({ showToast, quien, token0 }) {
     )
     )
     ),
+    D.promTurnos && React.createElement("div", { className: "muted", style: { fontSize: 12, marginTop: 8 } }, "\u2696 Trabajo por turnos: desde el ", D.promTurnos.desde, " las horas se promedian por ciclo de ", D.promTurnos.dias, " d\xEDas; solo es extra lo que pase de la jornada en promedio. Las semanas de abajo son informativas."),
     D.metodo === 'semana' && (D.semanas || []).length > 0 && React.createElement("div", { className: "muted", style: { fontSize: 12, marginTop: 8 } }, "Semanas (lunes a domingo): ",
     (D.semanas || []).filter((s) => s.enPeriodo > 0 || s.lunes >= desde).map((s) => "del " + s.lunes.slice(8) + "/" + s.lunes.slice(5, 7) + ": " + hh(s.trabajadas) + " h, " + (hh(s.extras) || 0) + " extras").join(" · ")),
     React.createElement("div", { className: "modal-actions" }, React.createElement("button", { className: "btn btn-amber", onClick: () => setDet(null) }, "Cerrar"))
@@ -4908,16 +5121,27 @@ function Turnos({ showToast, quien, sedes, emps }) {
   const [rango, setRango] = useState(null);
   const [horas, setHoras] = useState(null);
   const [verSim, setVerSim] = useState(false);
+  const [verCambio, setVerCambio] = useState(false);
+  const [hist, setHist] = useState([]);
 
   const sedesPropias = (sedes || []).filter((s) => !s.es_bodega && !s.es_franquicia);
-  const cargarCfgs = () => db.listTurnosConfig().then((c) => {setCfgs(c);
+  const cargarCfgs = () => Promise.all([db.listTurnosConfig(), db.turnosHistorial().catch(() => [])]).then(([c, h]) => {setCfgs(c);setHist(h || []);
     if (!sede && c.length) setSede(c[0].sede);}).catch(() => setCfgs([]));
   useEffect(() => {cargarCfgs();}, []);
+
+
 
   const cfg = (cfgs || []).find((c) => c.sede === sede) || null;
   const [y, m] = mes.split('-').map(Number);
   const desde = mes + '-01';
   const hasta = isoDia(new Date(y, m, 0));
+  const hoyISO = isoDia(new Date());
+  const histSede = (hist || []).filter((h) => h.sede === sede).sort((a, b) => a.hasta < b.hasta ? -1 : 1);
+  const pendSede = histSede.filter((h) => h.hasta >= hoyISO).pop() || null;
+  const cambioDesde = pendSede ? sumaDias(pendSede.hasta, 1) : null;
+  const cfgVig = cfg && pendSede ? { ...cfg, empleados: pendSede.empleados || [], ciclo_dias: pendSede.ciclo_dias, inicio: pendSede.inicio, plantilla: pendSede.plantilla || [], promedio_dias: null, promedio_desde: null } : cfg;
+
+  const empDia = (f) => {const h = histSede.find((x) => x.hasta >= f);return ((h ? h.empleados : cfg && cfg.empleados) || []).filter(Boolean);};
 
   const cargarMes = async () => {
     if (!sede) {setCuadro([]);return;}
@@ -4936,7 +5160,11 @@ function Turnos({ showToast, quien, sedes, emps }) {
   const porDia = {};(cuadro || []).forEach((t) => {(porDia[t.fecha] = porDia[t.fecha] || []).push(t);});
   Object.values(porDia).forEach((a) => a.sort((x, z) => hhmm(x.desde).localeCompare(hhmm(z.desde))));
   const excDe = (f) => excs.find((e) => e.fecha === f);
-  const listaEmp = cfg && cfg.empleados || [];
+
+  const listaEmp = (() => {if (!cfg) return [];const out = [];let cubre = false;
+    for (const h of histSede) {if (h.hasta < desde) continue;out.push(...(h.empleados || []));if (h.hasta >= hasta) {cubre = true;break;}}
+    if (!cubre) out.push(...(cfg.empleados || []));
+    return [...new Set(out.map((x) => String(x || '')).filter(Boolean))];})();
   const colorDe = (n) => COLOR_EMP[Math.max(0, listaEmp.indexOf(n)) % COLOR_EMP.length];
   const diasDelMes = (() => {const a = [];const ult = new Date(y, m, 0).getDate();
     for (let i = 1; i <= ult; i++) a.push(isoDia(new Date(y, m - 1, i)));return a;})();
@@ -5014,6 +5242,18 @@ function Turnos({ showToast, quien, sedes, emps }) {
   };
 
 
+  const cfgCab = pendSede && desde < cambioDesde ? cfgVig : cfg;
+  const cancelarCambio = async () => {
+    if (!pendSede) return;
+    if (!confirm("Se cancela el cambio programado para el " + nomFechaLarga(cambioDesde) + " y " + sede + " sigue con la rotación de hoy. Los cambios de día que se borraron al programarlo vuelven.\n\n¿Cancelar el cambio?")) return;
+    setBusy(true);
+    try {const r = await db.turnosCambioCancelar(sede, quien);
+      if (!r || !r.ok) {showToast(r && r.error || "No se pudo cancelar el cambio", "err");return;}
+      showToast("Cambio cancelado ✓", "ok");setVerCfg(false);await cargarCfgs();cargarMes();}
+    catch (e) {showToast("" + (e.message || e), "err");} finally {setBusy(false);}
+  };
+
+
   const abrirCfg = () => {setCfgEd(cfg ? { ...cfg, empleados: [...(cfg.empleados || [])] } :
     { sede: (sedesPropias[0] || {}).nombre || "", empleados: [], ciclo_dias: 14, inicio: isoDia(new Date()), plantilla: [], activo: true });
     setVerCfg(true);};
@@ -5069,7 +5309,7 @@ function Turnos({ showToast, quien, sedes, emps }) {
       if (!ts.length) {L.push(cab + " — _sin turnos_");return;}
       const partes = ts.map((t) => nombreCorto(t.empleado) + " " + hCorta(t.desde) + "-" + hCorta(t.hasta));
       const trabajan = new Set(ts.map((t) => String(t.empleado || "").trim()));
-      const desc = listaEmp.filter((n) => !trabajan.has(String(n || "").trim())).map(nombreCorto);
+      const desc = empDia(f).filter((n) => !trabajan.has(String(n || "").trim())).map(nombreCorto);
       L.push(cab + "  " + partes.join(" · ") + (desc.length ? "   💤 " + desc.join(", ") : ""));
     });
 
@@ -5148,10 +5388,16 @@ function Turnos({ showToast, quien, sedes, emps }) {
     ),
 
 
+    sede && cfg && pendSede &&
+    React.createElement("div", { className: "card", style: { marginBottom: 12, display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", fontSize: 13, borderColor: "var(--amber)" } },
+    React.createElement("span", null, "\uD83D\uDCC5 ", React.createElement("b", null, "Cambio programado:"), " desde el ", React.createElement("b", null, nomFechaLarga(cambioDesde)), " esta sede rota con ", React.createElement("b", null, (cfg.empleados || []).filter(Boolean).length, " personas"), " (", (cfg.empleados || []).filter(Boolean).map((n) => String(n).trim().split(' ')[0]).join(", "), "). Hasta el d\xEDa anterior sigue la rotaci\xF3n de hoy."),
+    React.createElement("button", { className: "btn btn-ghost btn-sm", style: { marginLeft: "auto" }, disabled: busy, onClick: cancelarCambio }, "Cancelar el cambio")
+    ),
+
     sede && cfg &&
     React.createElement("div", { className: "card", style: { marginBottom: 12, display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", fontSize: 13 } },
-    React.createElement("span", null, "\uD83D\uDD01 Ciclo de ", React.createElement("b", null, cfg.ciclo_dias, " d\xEDas")),
-    React.createElement("span", { className: "muted" }, "arranca ", cfg.inicio),
+    React.createElement("span", null, "\uD83D\uDD01 Ciclo de ", React.createElement("b", null, cfgCab.ciclo_dias, " d\xEDas")),
+    React.createElement("span", { className: "muted" }, "arranca ", cfgCab.inicio),
     React.createElement("span", { style: { display: "flex", gap: 6, flexWrap: "wrap" } },
     listaEmp.map((n) => React.createElement("span", { key: n, className: "pill", style: { background: colorDe(n) + "22", color: colorDe(n), fontWeight: 700 } }, n))
     ),
@@ -5237,7 +5483,7 @@ function Turnos({ showToast, quien, sedes, emps }) {
         diasDelMes.map((f) => {
 
           const trabajan = new Set((porDia[f] || []).map((x) => String(x.empleado || "").trim()));
-          const d = listaEmp.filter((n) => !trabajan.has(String(n || "").trim()));
+          const d = empDia(f).filter((n) => !trabajan.has(String(n || "").trim()));
           return (
             React.createElement("td", { key: f, style: { minWidth: ANCHO, width: ANCHO, padding: 3, textAlign: "center",
                 borderTop: "1px solid var(--bd)", borderLeft: "1px solid var(--bd)",
@@ -5316,6 +5562,9 @@ function Turnos({ showToast, quien, sedes, emps }) {
     React.createElement("div", { className: "muted", style: { marginTop: -6, marginBottom: 12, fontSize: 13 } }, "Los turnos guardan la ",
     React.createElement("b", null, "posici\xF3n"), " en la rotaci\xF3n, no el nombre. Si entra alguien nuevo, cambias el nombre aqu\xED y el calendario se actualiza solo ", React.createElement("b", null, "desde hoy"), ": los d\xEDas anteriores conservan la rotaci\xF3n que ten\xEDan."
     ),
+    pendSede && cfgEd.sede === sede && React.createElement("div", { className: "card", style: { marginBottom: 10, fontSize: 13, borderColor: "var(--amber)" } }, "\uD83D\uDCC5 Esta sede tiene un cambio programado: lo que ves aqu\xED es la rotaci\xF3n que ",
+    React.createElement("b", null, "empieza el ", nomFechaLarga(cambioDesde)), ". Puedes cambiar qui\xE9n va en cada puesto. La rotaci\xF3n de hoy sigue hasta el d\xEDa anterior; para un reemplazo antes de esa fecha usa el \u270E del d\xEDa en el cuadro."
+    ),
     React.createElement("label", { className: "label" }, "Sede"),
     React.createElement("select", { className: "select", value: cfgEd.sede, onChange: (e) => setCfgEd((c) => ({ ...c, sede: e.target.value })), disabled: !!cfg && cfgEd.sede === sede },
     sedesPropias.map((s) => React.createElement("option", { key: s.id, value: s.nombre }, s.nombre))
@@ -5339,6 +5588,7 @@ function Turnos({ showToast, quien, sedes, emps }) {
     React.createElement("div", { style: { display: "flex", gap: 10, flexWrap: "wrap", marginTop: 10 } },
     React.createElement("div", { style: { flex: "1 1 130px" } }, React.createElement("label", { className: "label" }, "D\xEDas del ciclo"),
     React.createElement("select", { className: "select", value: cfgEd.ciclo_dias, onChange: (e) => setCfgEd((c) => ({ ...c, ciclo_dias: Number(e.target.value) })) },
+    ![14, 21, 28].includes(Number(cfgEd.ciclo_dias)) && React.createElement("option", { value: cfgEd.ciclo_dias }, cfgEd.ciclo_dias, " d\xEDas (rotaci\xF3n por bloques)"),
     React.createElement("option", { value: 14 }, "14 d\xEDas (2 personas)"),
     React.createElement("option", { value: 21 }, "21 d\xEDas (3 personas)"),
     React.createElement("option", { value: 28 }, "28 d\xEDas (4 personas)")
@@ -5353,6 +5603,13 @@ function Turnos({ showToast, quien, sedes, emps }) {
     React.createElement("span", { className: "muted" }, "Vac\xEDa \u2014 se carga con ", React.createElement("b", null, "turnos_seed.sql"), " desde tu Excel.") :
     React.createElement("span", { className: "muted" }, "Para reacomodar la rotaci\xF3n completa cambia el orden de los empleados; para un d\xEDa suelto usa el \u270E del cuadro.")
     ),
+    cfg && cfgEd.sede === sede && (cfg.plantilla || []).length > 0 && React.createElement("div", { className: "card", style: { marginTop: 10, fontSize: 13, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" } },
+    pendSede ?
+    React.createElement(React.Fragment, null, React.createElement("span", { style: { flex: "1 1 220px" } }, "El cambio de n\xFAmero de personas ya est\xE1 programado para el ", React.createElement("b", null, nomFechaLarga(cambioDesde)), "."),
+    React.createElement("button", { className: "btn btn-ghost btn-sm", disabled: busy, onClick: cancelarCambio }, "Cancelar el cambio")) :
+    React.createElement(React.Fragment, null, React.createElement("span", { style: { flex: "1 1 220px" } }, "\xBFLa sede va a rotar con m\xE1s o menos personas? Arma la rotaci\xF3n por bloques y elige desde qu\xE9 d\xEDa empieza."),
+    React.createElement("button", { className: "btn btn-amber btn-sm", disabled: busy, onClick: () => {setVerCfg(false);setVerCambio(true);} }, "\uD83D\uDC65 Cambiar el n\xFAmero de personas"))
+    ),
 
     React.createElement("div", { className: "modal-actions" },
     React.createElement("button", { className: "btn btn-ghost", disabled: busy, onClick: () => setVerCfg(false) }, "Cancelar"),
@@ -5362,7 +5619,9 @@ function Turnos({ showToast, quien, sedes, emps }) {
     ),
 
 
-    verSim && cfg && React.createElement(SimuladorPersonas, { cfg: cfg, sede: sede, onClose: () => setVerSim(false) }),
+    verSim && cfgVig && React.createElement(SimuladorPersonas, { cfg: cfgVig, sede: sede, onClose: () => setVerSim(false) }),
+    verCambio && cfgVig && React.createElement(CambioPersonas, { cfg: cfgVig, sede: sede, emps: emps, quien: quien, showToast: showToast, onClose: () => setVerCambio(false),
+      onHecho: async () => {setVerCambio(false);await cargarCfgs();cargarMes();} }),
 
 
     wa &&
@@ -5454,7 +5713,7 @@ function Turnos({ showToast, quien, sedes, emps }) {
         React.createElement("td", { style: { padding: "4px 6px", border: "1px solid #e2e8f0", background: "#f8fafc",
             fontSize: 11, fontWeight: 900, color: "#64748b" } }, "DESCANSA"),
         bloque.map((f) => {const trab = new Set((porDia[f] || []).map((x) => String(x.empleado || "").trim()));
-          const d = listaEmp.filter((n) => !trab.has(String(n || "").trim()));
+          const d = empDia(f).filter((n) => !trab.has(String(n || "").trim()));
           return (
             React.createElement("td", { key: f, style: { width: W, padding: "4px 3px", textAlign: "center", border: "1px solid #e2e8f0",
                 background: d.length ? "#fef2f2" : "#ffffff" } },

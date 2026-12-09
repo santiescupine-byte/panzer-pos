@@ -1100,6 +1100,22 @@ const db = {
     const {data,error}=await sb.rpc('turnos_rango',{p_desde:desde,p_hasta:hasta,p_sede:sede||null});
     if(error) throw error; return data||[];
   },
+  // Historial de rotaciones: cada fila es la rotación que rigió HASTA ese día. Una fila con hasta >= hoy es un
+  // cambio PROGRAMADO: esa rotación sigue hasta ese día y turnos_config ya guarda la que empieza al siguiente.
+  async turnosHistorial(){
+    if(DEMO_MODE) return [];
+    const {data,error}=await sb.from('turnos_config_historial').select('*').order('hasta'); if(error) return []; return data||[];
+  },
+  async turnosCambioProgramar(c){
+    if(DEMO_MODE) return {ok:false,error:"En el modo de práctica no se cambia la rotación"};
+    const {data,error}=await sb.rpc('turnos_cambio_programar',{p_sede:c.sede,p_desde:c.desde,p_empleados:c.empleados,p_ciclo:c.ciclo,
+      p_plantilla:c.plantilla,p_promedio_dias:c.promedio||null,p_borrar_excepciones:!!c.borrarExc,p_quien:c.quien||null});
+    if(error) throw error; return data;
+  },
+  async turnosCambioCancelar(sede, quien){
+    if(DEMO_MODE) return {ok:false,error:"En el modo de práctica no se cambia la rotación"};
+    const {data,error}=await sb.rpc('turnos_cambio_cancelar',{p_sede:sede,p_quien:quien||null}); if(error) throw error; return data;
+  },
   // Horas y días por empleado en un rango (nómina)
   async turnosHoras(desde, hasta, sede){
     if(DEMO_MODE) return [];
@@ -2394,6 +2410,7 @@ function Sedes({showToast}){
 //     · op.promedio={dias,desde} (trabajo por turnos, art. 165 CST: se promedia en períodos de máximo 3 semanas):
 //       las horas se cuentan por bloques de `dias` días desde `desde`; solo es extra lo que pase del tope del
 //       bloque (jornada semanal × dias ÷ 7). Cada turno cuenta en el bloque del día en que empieza.
+//       Los turnos anteriores a `desde` se cuentan semana por semana (el promedio empieza a regir ese día).
 // ============================================================
 const NOM={
   smmlv:{2025:1423500,2026:1750905}, aux:{2025:200000,2026:249095},   // un año nuevo se agrega aquí
@@ -2443,14 +2460,15 @@ function nomCalcular(emp, turnos, desde, hasta, op){
   const prom=(metodo==='semana' && op.promedio && op.promedio.dias>0 && op.promedio.desde)?op.promedio:null;
   const diaN=iso=>{ const [y,m,d]=iso.split('-').map(Number); return Math.round(Date.UTC(y,m-1,d)/86400000); };
   for(const x of lista){
-    const blq=prom?('b'+Math.floor((diaN(x.t.fecha)-diaN(prom.desde))/prom.dias)):null;
+    // el promedio rige desde prom.desde: los turnos anteriores a esa fecha se cuentan semana por semana
+    const blq=(prom && x.t.fecha>=prom.desde)?('b'+Math.floor((diaN(x.t.fecha)-diaN(prom.desde))/prom.dias)):null;
     const enPer=x.t.fecha>=desde && x.t.fecha<=hasta;
     const fila={fecha:x.t.fecha, desde:String(x.t.desde).slice(0,5), hasta:String(x.t.hasta||'').slice(0,5), horas:x.hs, sede:x.t.sede||'', tipos:{}, valor:0, cubreA:x.t.cubreA||''};
     const n=Math.round(x.hs*2);
     for(let k=0;k<n;k++){
       const t=new Date(x.ini.getTime()+k*1800000), iso=nomISO(t), ley=nomLey(iso), sem=nomLunes(t);
-      let extra=!prom && (k*0.5)>=NOM.jornadaTurno;
-      if(prom){ if((ordSem[blq]||0)>=ley.semana*prom.dias/7-1e-6) extra=true; else ordSem[blq]=(ordSem[blq]||0)+0.5; }
+      let extra=!blq && (k*0.5)>=NOM.jornadaTurno;
+      if(blq){ if((ordSem[blq]||0)>=ley.semana*prom.dias/7-1e-6) extra=true; else ordSem[blq]=(ordSem[blq]||0)+0.5; }
       else if(metodo==='semana' && !extra){ if((ordSem[sem]||0)>=ley.semana) extra=true; else ordSem[sem]=(ordSem[sem]||0)+0.5; }
       const h=t.getHours()+t.getMinutes()/60, noche=h>=ley.nocheDesde||h<6;
       const domingo=t.getDay()===0, fest=nomEsFestivo(iso)||(domingo&&!emp.descanso_pactado);
@@ -2525,6 +2543,20 @@ function nomRotacion(franjas, personas, bloques){
   if(franjas===2 && personas===4) return {patron:['M','M','T','T','-','-','-','-'], desfase:2, texto:"2 mañanas, 2 tardes y 4 descansos. Se repite cada 8 días."};
   return null;
 }
+// cuántas franjas cubre la sede según su plantilla: 3 si tiene turno de noche (24 horas), 2 si no (16 horas)
+function nomFranjasDe(plantilla){ return (plantilla||[]).some(d=>((d&&d.franjas)||[]).some(f=>{ const h=parseInt(String(f.desde||'').slice(0,2),10); const fin2=parseInt(String(f.hasta||'').slice(0,2),10); return h>=18||fin2<=6; }))?3:2; }
+// plantilla del cuadro (posiciones, no nombres) para una rotación: un día por cada día del patrón
+function nomPlantillaDeRotacion(rot, personas){ const L=rot.patron.length, out=[];
+  for(let d=0;d<L;d++){ const fr=[];
+    ['M','T','N'].forEach(e=>{ for(let p=0;p<personas;p++) if(rot.patron[(d+rot.desfase*p)%L]===e) fr.push({pos:p,desde:NOM_FR[e].desde,hasta:NOM_FR[e].hasta,horas:8}); });
+    out.push({franjas:fr}); }
+  return out; }
+// con qué arranca la persona que queda en la posición p (cada posición entra en un punto distinto del ciclo)
+function nomArranque(rot, p){ const L=rot.patron.length, i=(rot.desfase*p)%L, NB={M:"mañana",T:"tarde",N:"noche"};
+  const e0=rot.patron[i]; let n=0; while(n<L && rot.patron[(i+n)%L]===e0) n++;
+  let j=n; while(j<L && rot.patron[(i+j)%L]==='-') j++; const sig=rot.patron[(i+j)%L];
+  if(e0==='-') return "Descansa "+n+" día"+(n>1?"s":"")+" y entra en "+NB[sig];
+  return "Empieza con "+n+" día"+(n>1?"s":"")+" de "+NB[e0]+(sig&&sig!==e0?"; después del descanso pasa a "+NB[sig]:""); }
 function nomLunesISO(iso){ const [y,m,d]=iso.split('-').map(Number); return nomLunes(new Date(y,m-1,d,12)); }
 // turnos sintéticos de una persona durante `dias` días desde `inicio` (lunes)
 function nomTurnosDeRotacion(rot, persona, inicio, dias){
@@ -2552,12 +2584,12 @@ function SimuladorPersonas({cfg, sede, onClose}){
   const hoy=isoDia(new Date()); const lunesAct=nomLunesISO(hoy);
   const inicio=sumaDias(lunesAct,-56), fin=sumaDias(lunesAct,-1);          // 8 semanas completas ya pasadas
   const plant=(cfg.plantilla||[]);
-  const franjas=plant.some(d=>((d&&d.franjas)||[]).some(f=>{ const h=parseInt(String(f.desde||'').slice(0,2),10); const fin2=parseInt(String(f.hasta||'').slice(0,2),10); return h>=18||fin2<=6; }))?3:2;
+  const franjas=nomFranjasDe(plant);
   const hoyN=(cfg.empleados||[]).filter(Boolean).length;
   const [n,setN]=useState(hoyN===3&&franjas===3?4:(hoyN===2&&franjas===2?3:hoyN));
   const [pacto,setPacto]=useState(false);
-  const [bloques,setBloques]=useState(false);   // rotación por bloques de 6 días del mismo turno
-  const [promediar,setPromediar]=useState(false);   // trabajo por turnos (art. 165 CST): la jornada se promedia por ciclo, no semana por semana
+  const [bloques,setBloques]=useState(true);    // rotación por bloques de 6 días del mismo turno (la que se decidió usar)
+  const [promediar,setPromediar]=useState(true);    // trabajo por turnos (art. 165 CST): la jornada se promedia por ciclo, no semana por semana
   useEffect(()=>{ let vivo=true;
     db.turnosRango(sumaDias(inicio,-7),fin,sede).then(ts=>{ if(vivo) setReal(ts||[]); }).catch(()=>{ if(vivo) setReal([]); });
     return ()=>{ vivo=false; }; },[sede]);
@@ -2682,9 +2714,179 @@ function SimuladorPersonas({cfg, sede, onClose}){
           </div>}
         </div>)}
         <div className="card" style={{fontSize:12.5,background:"var(--sf2)"}}>
-          Para aplicar una rotación nueva en una fecha (por ejemplo desde enero) falta guardar la rotación actual como historial, para que los meses ya pasados no cambien. Eso se activa cuando decidas el cambio.
+          Esto solo simula. Para aplicar la rotación por bloques desde una fecha, entra a <b>⚙️ Ciclo → 👥 Cambiar el número de personas</b>: los días anteriores a esa fecha conservan la rotación de hoy.
         </div>
         <div className="modal-actions"><button className="btn btn-amber" onClick={onClose}>Cerrar</button></div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// TURNOS — cambiar el número de personas de una sede DESDE UNA FECHA (⚙️ Ciclo → 👥 Cambiar el número de personas)
+//   Arma la rotación por bloques (6 días del mismo turno y 2 descansos; 4 y 2 en sedes de 16 horas) y la programa
+//   con turnos_cambio_programar: hasta el día anterior sigue la rotación de hoy y el pasado no cambia.
+//   cfg = la rotación que rige HOY.
+// ============================================================
+const nomFechaLarga=iso=>{ const d=new Date(iso+'T12:00:00'); return ["domingo","lunes","martes","miércoles","jueves","viernes","sábado"][d.getDay()]+" "+d.getDate()+" de "+MES_NOM[d.getMonth()].toLowerCase()+(d.getFullYear()!==new Date().getFullYear()?(" de "+d.getFullYear()):""); };
+// avisos del empalme entre la rotación de hoy y la nueva, para un orden de nombres
+function nomEmpalme(rot, nombres, fecha, previos){
+  const L=rot.patron.length, out=[], k=s=>String(s||'').trim().toLowerCase(), corto=s=>String(s||'').trim().split(' ')[0];
+  const ms=(iso,hm)=>{ const [y,m,d]=iso.split('-').map(Number); const [h,mi]=String(hm).slice(0,5).split(':').map(Number); return new Date(y,m-1,d,h,mi||0).getTime(); };
+  nombres.forEach((nm,p)=>{ if(!nm) return;
+    const mios=(previos||[]).filter(t=>k(t.empleado)===k(nm)); if(!mios.length) return;
+    // primer turno de la rotación nueva
+    let d0=0; while(d0<L && rot.patron[(d0+rot.desfase*p)%L]==='-') d0++;
+    const e=rot.patron[(d0+rot.desfase*p)%L]; if(!NOM_FR[e]) return;
+    const entra=ms(sumaDias(fecha,d0),NOM_FR[e].desde);
+    const sale=Math.max(...mios.map(t=>ms(t.fecha,t.desde)+(Number(t.horas)||horasEntre(t.desde,t.hasta))*3600000));
+    const gap=(entra-sale)/3600000;
+    if(gap<10){ const s=new Date(sale); const cuando=DIA_CORTO[s.getDay()].toLowerCase()+" "+s.getDate()+" a las "+String(s.getHours()).padStart(2,'0')+":"+String(s.getMinutes()).padStart(2,'0');
+      out.push({grave:true, txt:corto(nm)+" sale de turno el "+cuando+" y "+(gap<=0?"la rotación nueva lo pone a entrar a esa misma hora":("vuelve a entrar solo "+Math.round(gap)+" horas después"))+"."}); }
+    // días seguidos sin descanso contando lo que trae de la rotación de hoy
+    const dias=new Set(mios.map(t=>t.fecha)); let antes=0; while(antes<10 && dias.has(sumaDias(fecha,-1-antes))) antes++;
+    let nuevos=0; while(nuevos<L && rot.patron[(nuevos+rot.desfase*p)%L]!=='-') nuevos++;
+    if(antes>0 && nuevos>0 && antes+nuevos>6) out.push({grave:false, txt:corto(nm)+" completaría "+(antes+nuevos)+" días seguidos sin descanso ("+antes+" de la rotación de hoy y "+nuevos+" de la nueva)."});
+  });
+  return out; }
+function nomPermutaciones(a){ if(a.length<=1) return [a.slice()]; const out=[];
+  a.forEach((x,i)=>{ nomPermutaciones(a.slice(0,i).concat(a.slice(i+1))).forEach(r=>out.push([x].concat(r))); }); return out; }
+function CambioPersonas({cfg, sede, emps, quien, showToast, onClose, onHecho}){
+  const franjas=nomFranjasDe(cfg.plantilla);
+  const hoyNombres=(cfg.empleados||[]).map(x=>String(x||'').trim()).filter(Boolean);
+  const hoyN=hoyNombres.length;
+  const opciones=[2,3,4].filter(k=>!!nomRotacion(franjas,k,true));
+  const [n,setN]=useState(opciones.find(k=>k>hoyN)||opciones[opciones.length-1]||0);
+  const rot=n?nomRotacion(franjas,n,true):null;
+  const hoy=isoDia(new Date());
+  const [fecha,setFecha]=useState(()=>{ const d=new Date(); return d.getDate()<16?isoDia(new Date(d.getFullYear(),d.getMonth(),16)):isoDia(new Date(d.getFullYear(),d.getMonth()+1,1)); });
+  const [nombres,setNombres]=useState(hoyNombres.slice(0,4));
+  const lista=[...Array(n).keys()].map(i=>nombres[i]||"");
+  const setNombre=(i,v)=>setNombres(a=>{ const b=[...Array(Math.max(n,a.length)).keys()].map(j=>a[j]||""); b[i]=v; return b; });
+  const [prom,setProm]=useState(true);
+  const [borrar,setBorrar]=useState(true);
+  const [previos,setPrevios]=useState(null);     // turnos reales de los 10 días anteriores a la fecha
+  const [excs,setExcs]=useState(null);           // cambios de día guardados desde la fecha
+  const [busy,setBusy]=useState(false);
+  const fechaOk=/^\d{4}-\d{2}-\d{2}$/.test(fecha||"") && fecha>=hoy && fecha<=sumaDias(hoy,120);
+  useEffect(()=>{ setPrevios(null); setExcs(null); if(!fechaOk) return; let vivo=true;
+    Promise.all([db.turnosRango(sumaDias(fecha,-10),sumaDias(fecha,-1),sede), db.listExcepciones(sede,fecha,'2999-12-31')])
+      .then(([t,e])=>{ if(vivo){ setPrevios(t||[]); setExcs(e||[]); } }).catch(()=>{ if(vivo){ setPrevios([]); setExcs([]); } });
+    return ()=>{ vivo=false; }; },[fecha,sede]);
+  const k=s=>String(s||'').trim().toLowerCase();
+  const completos=lista.every(Boolean) && new Set(lista.map(k)).size===n;
+  const repetido=lista.filter(Boolean).length!==new Set(lista.filter(Boolean).map(k)).size;
+  const per=rot?nomPeriodoRotacion(rot):0;
+  const hCiclo=rot?rot.patron.slice(0,per).filter(e=>e!=='-').length*8:0;
+  const avisos=(rot&&completos&&previos)?nomEmpalme(rot,lista,fecha,previos):[];
+  const peso=a=>a.reduce((s,x)=>s+(x.grave?10:1),0);
+  // ¿hay un orden de esas mismas personas con menos choques en el empalme?
+  const mejor=(()=>{ if(!rot||!completos||!previos||!avisos.length) return null; let best=null, bp=peso(avisos);
+    nomPermutaciones(lista).forEach(o=>{ const p=peso(nomEmpalme(rot,o,fecha,previos)); if(p<bp){ bp=p; best=o; } }); return best; })();
+  const salen=hoyNombres.filter(x=>!lista.some(y=>k(y)===k(x)));
+  const diasAntes=[3,2,1].map(i=>sumaDias(fecha||hoy,-i));
+  const diasNuevos=rot?[...Array(rot.patron.length).keys()]:[];
+  const letraVieja=(nm,f)=>{ const t=(previos||[]).filter(x=>x.fecha===f && k(x.empleado)===k(nm)); if(!t.length) return null;
+    const e=["M","T","N"][franjaDe(t[0].desde)]; const h=Number(t[0].horas)||0; return {e, h, tit:hhmmCorto(t[0].desde)+"–"+hhmmCorto(t[0].hasta)}; };
+  const cab=f=>{ const d=new Date(f+'T12:00:00'); return <span>{["D","L","M","X","J","V","S"][d.getDay()]}<br/><span style={{fontWeight:400}}>{d.getDate()}</span></span>; };
+  const programar=async()=>{
+    if(!rot||!completos||!fechaOk) return;
+    const hayExc=(excs||[]).length>0;
+    if(!confirm(sede+": desde el "+nomFechaLarga(fecha)+" rota con "+n+" personas por bloques.\n\n"+(fecha>hoy?"Hasta el día anterior sigue la rotación de hoy. ":"Aplica desde hoy mismo. ")+"Los días ya pasados no cambian."+(hayExc&&borrar?("\nSe borran "+excs.length+" cambio(s) de día guardados desde esa fecha."):"")+"\n\n¿Programar el cambio?")) return;
+    setBusy(true);
+    // los nombres van tal cual están en Empleados (sin recortar), como en el resto del cuadro
+    try{ const r=await db.turnosCambioProgramar({sede, desde:fecha, empleados:lista, ciclo:rot.patron.length,
+        plantilla:nomPlantillaDeRotacion(rot,n), promedio:prom?per:null, borrarExc:hayExc&&borrar, quien});
+      if(!r||!r.ok){ showToast((r&&r.error)||"No se pudo programar el cambio","err"); return; }
+      showToast(fecha>hoy?("Cambio programado para el "+nomFechaLarga(fecha)+" ✓"):"Rotación nueva aplicada ✓","ok"); onHecho(); }
+    catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); }
+  };
+  const celda={textAlign:"center",padding:"4px 3px",fontWeight:700,minWidth:22};
+  return (
+    <div className="modal-bg" onClick={()=>!busy&&onClose()}>
+      <div className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:860,maxHeight:"92vh",overflowY:"auto"}}>
+        <div className="modal-t">👥 Cambiar el número de personas · {sede}</div>
+        <div className="muted" style={{marginTop:-6,marginBottom:12,fontSize:13}}>
+          Hoy rotan <b>{hoyN} personas</b> y la sede cubre <b>{franjas*8} horas al día</b>. Aquí armas la rotación nueva por bloques y eliges desde qué día empieza. <b>Hasta el día anterior sigue la rotación de hoy y los días ya pasados no cambian.</b>
+        </div>
+        {!rot ? <div className="card" style={{fontSize:13}}>Para esta sede no hay una rotación por bloques disponible.</div> : (<>
+        <div style={{display:"flex",gap:14,flexWrap:"wrap",alignItems:"flex-end",marginBottom:12}}>
+          <div><label className="label">Personas en la rotación</label>
+            <div style={{display:"flex",gap:6}}>{opciones.map(o=>(<button key={o} className={"btn btn-sm "+(n===o?'btn-amber':'btn-ghost')} onClick={()=>setN(o)}>{o}{o===hoyN?" · hoy":""}</button>))}</div></div>
+          <div><label className="label">Empieza el</label>
+            <input className="input" style={{margin:0}} type="date" min={hoy} value={fecha} onChange={e=>setFecha(e.target.value)}/></div>
+          {fechaOk && <div className="muted" style={{fontSize:13,paddingBottom:8}}>{fecha===hoy?"Hoy mismo":nomFechaLarga(fecha)}</div>}
+        </div>
+        {!fechaOk && <div className="card" style={{fontSize:13,borderColor:"var(--red)",marginBottom:12}}>Elige una fecha de hoy en adelante (máximo 4 meses).</div>}
+        <div className="card" style={{marginBottom:12,fontSize:13}}>
+          <b>{rot.texto}</b> Cada persona trabaja {hCiclo} horas por cada {per} días: <b>{(Math.round(hCiclo*7/per*10)/10).toLocaleString("es-CO")} horas a la semana en promedio</b>, con turnos de 8 horas.
+        </div>
+
+        <label className="label">Quién va en cada puesto</label>
+        <div className="muted" style={{fontSize:12.5,marginTop:-4,marginBottom:6}}>El puesto define con qué turno arranca cada uno el {fechaOk?nomFechaLarga(fecha):"primer día"}. Después todos pasan por lo mismo.</div>
+        {lista.map((nm,i)=>(
+          <div key={i} style={{display:"flex",gap:8,alignItems:"center",marginBottom:6,flexWrap:"wrap"}}>
+            <span className="pill" style={{background:COLOR_EMP[i%COLOR_EMP.length]+"22",color:COLOR_EMP[i%COLOR_EMP.length],fontWeight:800,flexShrink:0}}>{i+1}</span>
+            <select className="select" style={{margin:0,flex:"1 1 220px"}} value={nm} onChange={e=>setNombre(i,e.target.value)}>
+              <option value="">— Elige empleado —</option>
+              {(emps||[]).filter(e=>e.activo!==false).map(e=><option key={e.id} value={e.nombre}>{e.nombre}</option>)}
+              {nm && !(emps||[]).some(e=>e.activo!==false&&e.nombre===nm) && <option value={nm}>{nm} (no está en Empleados)</option>}
+            </select>
+            <span className="muted" style={{fontSize:12.5,flex:"1 1 240px"}}>{nomArranque(rot,i)}</span>
+          </div>))}
+        {repetido && <div style={{color:"var(--red)",fontSize:13,marginBottom:6}}>Hay una persona repetida.</div>}
+        {salen.length>0 && completos && <div className="muted" style={{fontSize:12.5,marginBottom:6}}>Sale{salen.length>1?"n":""} de la rotación de esta sede: {salen.join(", ")}.</div>}
+
+        {completos && avisos.length>0 && <div className="card" style={{margin:"10px 0",fontSize:13,borderColor:avisos.some(a=>a.grave)?"var(--red)":"var(--amber)"}}>
+          <b>Ojo con el empalme entre las dos rotaciones:</b>
+          <ul style={{margin:"6px 0 0 18px",padding:0}}>{avisos.map((a,i)=><li key={i} style={{color:a.grave?"var(--red)":"inherit"}}>{a.txt}</li>)}</ul>
+          {mejor ? <div style={{marginTop:8}}><button className="btn btn-ghost btn-sm" onClick={()=>setNombres(mejor)}>↕ Acomodar el orden para evitarlo</button> <span className="muted" style={{fontSize:12}}>Mismas personas, en otro puesto.</span></div>
+            : <div className="muted" style={{fontSize:12,marginTop:6}}>Con estas personas y esta fecha no hay un orden mejor. Puedes mover la fecha uno o dos días, o arreglar ese día con el ✎ del cuadro.</div>}
+        </div>}
+
+        {completos && fechaOk && (<div style={{marginTop:10}}>
+          <div style={{fontWeight:800,marginBottom:4}}>Cómo queda</div>
+          <div style={{overflowX:"auto",marginBottom:6}}>
+            <table className="tbl" style={{fontSize:12}}>
+              <thead><tr><th>Persona</th>
+                {diasAntes.map(f=><th key={f} style={{...celda,fontWeight:700,color:"var(--td)"}}>{cab(f)}</th>)}
+                <th style={{padding:0,width:3,background:"var(--amber)"}}></th>
+                {diasNuevos.map(d=><th key={d} style={{...celda}}>{cab(sumaDias(fecha,d))}</th>)}</tr></thead>
+              <tbody>
+                {lista.map((nm,p)=>(<tr key={p}><td style={{fontWeight:700,whiteSpace:"nowrap",color:COLOR_EMP[p%COLOR_EMP.length]}}>{String(nm).split(' ')[0]}</td>
+                  {diasAntes.map(f=>{ const v=letraVieja(nm,f); return <td key={f} title={v?v.tit:""} style={{...celda,color:"var(--td)",opacity:.75}}>{previos===null?"…":v?(v.e+(v.h>8?"¹²":"")):"·"}</td>; })}
+                  <td style={{padding:0,width:3,background:"var(--amber)"}}></td>
+                  {diasNuevos.map(d=>{ const e=rot.patron[(d+rot.desfase*p)%rot.patron.length]; const f=NOM_FR[e];
+                    return <td key={d} style={{...celda,color:f?f.c:"var(--td)",background:f?f.c+"18":"transparent"}}>{e==='-'?"·":e}</td>; })}</tr>))}
+                {salen.map(nm=>(<tr key={"s"+nm}><td className="muted" style={{whiteSpace:"nowrap"}}>{String(nm).split(' ')[0]} (sale)</td>
+                  {diasAntes.map(f=>{ const v=letraVieja(nm,f); return <td key={f} title={v?v.tit:""} style={{...celda,color:"var(--td)",opacity:.75}}>{v?(v.e+(v.h>8?"¹²":"")):"·"}</td>; })}
+                  <td style={{padding:0,width:3,background:"var(--amber)"}}></td>{diasNuevos.map(d=><td key={d}></td>)}</tr>))}
+              </tbody>
+            </table>
+          </div>
+          <div className="muted" style={{fontSize:12,marginBottom:10}}>A la izquierda de la raya, los 3 últimos días de la rotación de hoy (¹² = turno de 12 horas). A la derecha, el ciclo completo de la rotación nueva ({rot.patron.length} días), que después se repite. M = mañana 6–2 · T = tarde 2–10{franjas===3?" · N = noche 10–6":""} · “·” = descanso.</div>
+        </div>)}
+
+        <div className="card" style={{marginBottom:10,fontSize:13}}>
+          <label style={{display:"flex",gap:8,alignItems:"flex-start",cursor:"pointer"}}>
+            <input type="checkbox" checked={prom} onChange={e=>setProm(e.target.checked)} style={{marginTop:3}}/>
+            <span><b>En la nómina, promediar las horas por ciclo de {per} días</b> (trabajo por turnos)
+              <div className="muted" style={{fontSize:12.5,marginTop:2}}>{prom
+                ? ("Solo es hora extra lo que pase de "+hCiclo+" horas en cada ciclo de "+per+" días. Con esta rotación no quedan extras de fondo.")
+                : "Sin marcar, la nómina cuenta cada semana de lunes a domingo por separado y paga extras en las semanas largas, aunque la siguiente sea corta."}</div></span>
+          </label>
+        </div>
+        {fechaOk && (excs||[]).length>0 && <div className="card" style={{marginBottom:10,fontSize:13,borderColor:"var(--amber)"}}>
+          Desde esa fecha hay <b>{excs.length} día{excs.length>1?"s":""} con cambio guardado</b> ({excs.slice(0,8).map(e=>Number(e.fecha.slice(8))+"/"+e.fecha.slice(5,7)).join(", ")}{excs.length>8?"…":""}). Se hicieron para la rotación de hoy y mandan sobre la nueva.
+          <label style={{display:"flex",gap:8,alignItems:"center",cursor:"pointer",marginTop:6}}>
+            <input type="checkbox" checked={borrar} onChange={e=>setBorrar(e.target.checked)}/> Borrarlos para que mande la rotación nueva <span className="muted">(si cancelas el cambio, vuelven)</span>
+          </label>
+        </div>}
+        </>)}
+        <div className="modal-actions">
+          <button className="btn btn-ghost" disabled={busy} onClick={onClose}>Cancelar</button>
+          {rot && <button className="btn btn-amber" disabled={busy||!completos||!fechaOk||previos===null} onClick={programar}>{busy?"Guardando…":(fecha===hoy?"Aplicar desde hoy":"Programar el cambio")}</button>}
+        </div>
       </div>
     </div>
   );
@@ -2769,6 +2971,9 @@ function Nomina({showToast, quien, token0}){
   const [presF,setPresF]=useState(null);         // préstamo nuevo
   const [busy,setBusy]=useState(false);
   const [err,setErr]=useState(null);
+  // rotaciones por sede: las que tienen promedio_dias liquidan las horas promediando por ciclo (trabajo por turnos)
+  const [rotCfgs,setRotCfgs]=useState([]);
+  useEffect(()=>{ let vivo=true; db.listTurnosConfig().then(c=>{ if(vivo) setRotCfgs(c||[]); }).catch(()=>{}); return ()=>{ vivo=false; }; },[token]);
   const [y,m]=mes.split('-').map(Number);
   const desde=mes+(q===1?'-01':'-16');
   const hasta=q===1?mes+'-15':isoDia(new Date(y,m,0));
@@ -2911,6 +3116,10 @@ function Nomina({showToast, quien, token0}){
     return {v:(p.activo!==false && p.fecha<=hasta)?Math.min(saldoAntes(p),Number(p.cuota)||0):0,manual:false}; };
   const presVivos=nm=>(presDe[nm]||[]).filter(p=>p.activo!==false && saldoAntes(p)>0);
   const conTurnos=nm=>turnosLiq(nm).some(t=>t.fecha>=desde && t.fecha<=hasta) || novEnPer(nm).length>0;
+  // trabajo por turnos: si la sede de la persona rota por bloques con promedio, las horas se promedian por ciclo desde la fecha del cambio
+  const promDe=nm=>{ const kk=String(nm||'').trim().toLowerCase();
+    const c=(rotCfgs||[]).find(c=>Number(c.promedio_dias)>0 && c.promedio_desde && c.promedio_desde<=hasta && (c.empleados||[]).some(x=>String(x||'').trim().toLowerCase()===kk));
+    return c?{dias:Number(c.promedio_dias), desde:c.promedio_desde, sede:c.sede}:null; };
   const nombres=[]; (data.empleados||[]).forEach(e=>{ if(e.incluir!==false) nombres.push(e.empleado); });
   // un cajero sin datos de nómina entra solo si tuvo turnos en la quincena (así no se le paga a quien todavía no había empezado)
   (data.activos||[]).forEach(a=>{ if(a.rol==='cajero' && !cfgDe[a.nombre] && !nombres.includes(a.nombre) && conTurnos(a.nombre)) nombres.push(a.nombre); });
@@ -2929,7 +3138,9 @@ function Nomina({showToast, quien, token0}){
     const bf=Math.round((Number(c.bono_fijo)||0)*(diasBono/15)), bv=Number(e.bonificacion)||0;
     const pres=(presDe[nm]||[]).map(p=>{ const q=cuotaDe(nm,p); return {id:p.id,concepto:p.concepto||"Préstamo",cuota:q.v,manual:q.manual,saldoAntes:saldoAntes(p),saldoDespues:saldoAntes(p)-q.v}; }).filter(x=>x.cuota>0);
     const cuotaTot=pres.reduce((a,x)=>a+x.cuota,0), otros=Number(e.deuda)||0;
-    const r=nomCalcular(c, ts, desde, hasta, {metodo, bonifSalarial:bonSal, dias:e.dias, bonificacion:bf+bv, deuda:otros+cuotaTot, nov:nv});
+    const pt=promDe(nm);
+    const r=nomCalcular(c, ts, desde, hasta, {metodo, bonifSalarial:bonSal, dias:e.dias, bonificacion:bf+bv, deuda:otros+cuotaTot, nov:nv, promedio:pt});
+    r.promTurnos=(metodo==='semana'&&pt)?pt:null;
     const cs={}; (r.turnos.length?r.turnos:(turnosDe[nm]||[]).filter(t=>t.fecha>=desde&&t.fecha<=hasta)).forEach(t=>{ if(t.sede) cs[t.sede]=(cs[t.sede]||0)+1; });
     return {...r, bonoFijo:bf, bonifVar:bv, deudaOtros:otros, cuotaPrestamos:cuotaTot, prestamos:pres, sede:(Object.entries(cs).sort((a,b)=>b[1]-a[1])[0]||[""])[0], sinCfg:!cfgDe[nm], cfg:cfgDe[nm]||null};
   }).sort((a,b)=>(a.sede||"zz").localeCompare(b.sede||"zz")||a.empleado.localeCompare(b.empleado));
@@ -3030,6 +3241,7 @@ function Nomina({showToast, quien, token0}){
                   {f.sinCfg && <span className="pill pill-off" style={{marginLeft:4}}>sin datos</span>}
                   {f.tipo&&f.tipo!=='nomina' && <span className="pill pill-token" style={{marginLeft:4}}>{f.tipo==='servicios'?"prest. servicios":"prácticas"}</span>}
                   {f.avisos&&f.avisos.length>0 && <span title={f.avisos.join("\n")} style={{marginLeft:4,cursor:"help"}}>⚠</span>}
+                  {f.promTurnos && <span className="pill pill-token" style={{marginLeft:4,cursor:"help"}} title={"Trabajo por turnos: desde el "+f.promTurnos.desde+" las horas se promedian por ciclo de "+f.promTurnos.dias+" días. Solo es extra lo que pase de la jornada en promedio."}>⚖ promedio {f.promTurnos.dias} días</span>}
                   <div style={{display:"flex",gap:4,marginTop:3,paddingLeft:6,flexWrap:"wrap"}}>
                     <button className="btn btn-ghost btn-sm" style={{fontSize:11,padding:"1px 6px"}} title="Incapacidades, vacaciones, ausencias, reemplazos" onClick={()=>abrirNov(f.empleado)}>📋 Novedades{novEnPer(f.empleado).length?(" ("+novEnPer(f.empleado).length+")"):""}</button>
                     <button className="btn btn-ghost btn-sm" style={{fontSize:11,padding:"1px 6px"}} title="Préstamos y cuota por quincena" onClick={()=>abrirPres(f.empleado)}>💳 Préstamos{presVivos(f.empleado).length?(" ("+presVivos(f.empleado).length+")"):""}</button>
@@ -3119,6 +3331,7 @@ function Nomina({showToast, quien, token0}){
                 </tbody>
               </table>
             </div>
+            {D.promTurnos && <div className="muted" style={{fontSize:12,marginTop:8}}>⚖ Trabajo por turnos: desde el {D.promTurnos.desde} las horas se promedian por ciclo de {D.promTurnos.dias} días; solo es extra lo que pase de la jornada en promedio. Las semanas de abajo son informativas.</div>}
             {D.metodo==='semana' && (D.semanas||[]).length>0 && <div className="muted" style={{fontSize:12,marginTop:8}}>
               Semanas (lunes a domingo): {(D.semanas||[]).filter(s=>s.enPeriodo>0||s.lunes>=desde).map(s=>"del "+s.lunes.slice(8)+"/"+s.lunes.slice(5,7)+": "+hh(s.trabajadas)+" h, "+(hh(s.extras)||0)+" extras").join(" · ")}</div>}
             <div className="modal-actions"><button className="btn btn-amber" onClick={()=>setDet(null)}>Cerrar</button></div>
@@ -4907,16 +5120,27 @@ function Turnos({showToast, quien, sedes, emps}){
   const [rango,setRango]=useState(null);        // {desde,hasta} del reporte de horas
   const [horas,setHoras]=useState(null);
   const [verSim,setVerSim]=useState(false);     // simulador de 2, 3 o 4 personas
+  const [verCambio,setVerCambio]=useState(false);   // cambiar el número de personas desde una fecha
+  const [hist,setHist]=useState([]);            // historial de rotaciones (cada fila rigió HASTA su fecha)
 
   const sedesPropias=(sedes||[]).filter(s=>!s.es_bodega && !s.es_franquicia);
-  const cargarCfgs=()=>db.listTurnosConfig().then(c=>{ setCfgs(c);
+  const cargarCfgs=()=>Promise.all([db.listTurnosConfig(), db.turnosHistorial().catch(()=>[])]).then(([c,h])=>{ setCfgs(c); setHist(h||[]);
     if(!sede && c.length) setSede(c[0].sede); }).catch(()=>setCfgs([]));
   useEffect(()=>{ cargarCfgs(); },[]);
 
+  // cfg = lo guardado en turnos_config. Si hay un cambio PROGRAMADO (fila del historial con hasta >= hoy), cfg es la
+  // rotación que viene y cfgVig la que rige hoy.
   const cfg=(cfgs||[]).find(c=>c.sede===sede)||null;
   const [y,m]=mes.split('-').map(Number);
   const desde=mes+'-01';
   const hasta=isoDia(new Date(y,m,0));          // último día del mes
+  const hoyISO=isoDia(new Date());
+  const histSede=(hist||[]).filter(h=>h.sede===sede).sort((a,b)=>a.hasta<b.hasta?-1:1);
+  const pendSede=histSede.filter(h=>h.hasta>=hoyISO).pop()||null;
+  const cambioDesde=pendSede?sumaDias(pendSede.hasta,1):null;
+  const cfgVig=(cfg&&pendSede)?{...cfg,empleados:pendSede.empleados||[],ciclo_dias:pendSede.ciclo_dias,inicio:pendSede.inicio,plantilla:pendSede.plantilla||[],promedio_dias:null,promedio_desde:null}:cfg;
+  // quiénes estaban en la rotación un día dado (para saber quién descansa ese día)
+  const empDia=f=>{ const h=histSede.find(x=>x.hasta>=f); return ((h?h.empleados:(cfg&&cfg.empleados))||[]).filter(Boolean); };
 
   const cargarMes=async()=>{
     if(!sede){ setCuadro([]); return; }
@@ -4935,7 +5159,11 @@ function Turnos({showToast, quien, sedes, emps}){
   const porDia={}; (cuadro||[]).forEach(t=>{ (porDia[t.fecha]=porDia[t.fecha]||[]).push(t); });
   Object.values(porDia).forEach(a=>a.sort((x,z)=>hhmm(x.desde).localeCompare(hhmm(z.desde))));
   const excDe=f=>excs.find(e=>e.fecha===f);
-  const listaEmp=(cfg&&cfg.empleados)||[];
+  // personas del mes que se está viendo: las de cada rotación que rigió en ese mes (si hubo cambio, salen las de antes y las de después)
+  const listaEmp=(()=>{ if(!cfg) return []; const out=[]; let cubre=false;
+    for(const h of histSede){ if(h.hasta<desde) continue; out.push(...(h.empleados||[])); if(h.hasta>=hasta){ cubre=true; break; } }
+    if(!cubre) out.push(...(cfg.empleados||[]));
+    return [...new Set(out.map(x=>String(x||'')).filter(Boolean))]; })();
   const colorDe=n=>COLOR_EMP[Math.max(0,listaEmp.indexOf(n))%COLOR_EMP.length];
   const diasDelMes=(()=>{ const a=[]; const ult=new Date(y,m,0).getDate();
     for(let i=1;i<=ult;i++) a.push(isoDia(new Date(y,m-1,i))); return a; })();
@@ -5012,6 +5240,18 @@ function Turnos({showToast, quien, sedes, emps}){
     catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); }
   };
 
+  // ---- cambio programado del número de personas ----
+  const cfgCab=(pendSede && desde<cambioDesde)?cfgVig:cfg;     // rotación que rige al empezar el mes que se está viendo
+  const cancelarCambio=async()=>{
+    if(!pendSede) return;
+    if(!confirm("Se cancela el cambio programado para el "+nomFechaLarga(cambioDesde)+" y "+sede+" sigue con la rotación de hoy. Los cambios de día que se borraron al programarlo vuelven.\n\n¿Cancelar el cambio?")) return;
+    setBusy(true);
+    try{ const r=await db.turnosCambioCancelar(sede,quien);
+      if(!r||!r.ok){ showToast((r&&r.error)||"No se pudo cancelar el cambio","err"); return; }
+      showToast("Cambio cancelado ✓","ok"); setVerCfg(false); await cargarCfgs(); cargarMes(); }
+    catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); }
+  };
+
   // ---- configuración del ciclo ----
   const abrirCfg=()=>{ setCfgEd(cfg?{...cfg,empleados:[...(cfg.empleados||[])]}
     :{sede:(sedesPropias[0]||{}).nombre||"",empleados:[],ciclo_dias:14,inicio:isoDia(new Date()),plantilla:[],activo:true});
@@ -5068,7 +5308,7 @@ function Turnos({showToast, quien, sedes, emps}){
       if(!ts.length){ L.push(cab+" — _sin turnos_"); return; }
       const partes=ts.map(t=>nombreCorto(t.empleado)+" "+hCorta(t.desde)+"-"+hCorta(t.hasta));
       const trabajan=new Set(ts.map(t=>String(t.empleado||"").trim()));
-      const desc=listaEmp.filter(n=>!trabajan.has(String(n||"").trim())).map(nombreCorto);
+      const desc=empDia(f).filter(n=>!trabajan.has(String(n||"").trim())).map(nombreCorto);
       L.push(cab+"  "+partes.join(" · ")+(desc.length?("   💤 "+desc.join(", ")):""));
     });
     // horas de la quincena por persona
@@ -5147,10 +5387,16 @@ function Turnos({showToast, quien, sedes, emps}){
         </div>
       )}
 
+      {sede && cfg && pendSede && (
+        <div className="card" style={{marginBottom:12,display:"flex",gap:12,flexWrap:"wrap",alignItems:"center",fontSize:13,borderColor:"var(--amber)"}}>
+          <span>📅 <b>Cambio programado:</b> desde el <b>{nomFechaLarga(cambioDesde)}</b> esta sede rota con <b>{(cfg.empleados||[]).filter(Boolean).length} personas</b> ({(cfg.empleados||[]).filter(Boolean).map(n=>String(n).trim().split(' ')[0]).join(", ")}). Hasta el día anterior sigue la rotación de hoy.</span>
+          <button className="btn btn-ghost btn-sm" style={{marginLeft:"auto"}} disabled={busy} onClick={cancelarCambio}>Cancelar el cambio</button>
+        </div>
+      )}
       {sede && cfg && (
         <div className="card" style={{marginBottom:12,display:"flex",gap:16,flexWrap:"wrap",alignItems:"center",fontSize:13}}>
-          <span>🔁 Ciclo de <b>{cfg.ciclo_dias} días</b></span>
-          <span className="muted">arranca {cfg.inicio}</span>
+          <span>🔁 Ciclo de <b>{cfgCab.ciclo_dias} días</b></span>
+          <span className="muted">arranca {cfgCab.inicio}</span>
           <span style={{display:"flex",gap:6,flexWrap:"wrap"}}>
             {listaEmp.map(n=><span key={n} className="pill" style={{background:colorDe(n)+"22",color:colorDe(n),fontWeight:700}}>{n}</span>)}
           </span>
@@ -5236,7 +5482,7 @@ function Turnos({showToast, quien, sedes, emps}){
                 {diasDelMes.map(f=>{
                   // se compara sin espacios sobrantes: "Overly Usuga " y "Overly Usuga" son el mismo
                   const trabajan=new Set((porDia[f]||[]).map(x=>String(x.empleado||"").trim()));
-                  const d=listaEmp.filter(n=>!trabajan.has(String(n||"").trim()));
+                  const d=empDia(f).filter(n=>!trabajan.has(String(n||"").trim()));
                   return (
                     <td key={f} style={{minWidth:ANCHO,width:ANCHO,padding:3,textAlign:"center",
                                         borderTop:"1px solid var(--bd)",borderLeft:"1px solid var(--bd)",
@@ -5315,6 +5561,9 @@ function Turnos({showToast, quien, sedes, emps}){
             <div className="muted" style={{marginTop:-6,marginBottom:12,fontSize:13}}>
               Los turnos guardan la <b>posición</b> en la rotación, no el nombre. Si entra alguien nuevo, cambias el nombre aquí y el calendario se actualiza solo <b>desde hoy</b>: los días anteriores conservan la rotación que tenían.
             </div>
+            {pendSede && cfgEd.sede===sede && <div className="card" style={{marginBottom:10,fontSize:13,borderColor:"var(--amber)"}}>
+              📅 Esta sede tiene un cambio programado: lo que ves aquí es la rotación que <b>empieza el {nomFechaLarga(cambioDesde)}</b>. Puedes cambiar quién va en cada puesto. La rotación de hoy sigue hasta el día anterior; para un reemplazo antes de esa fecha usa el ✎ del día en el cuadro.
+            </div>}
             <label className="label">Sede</label>
             <select className="select" value={cfgEd.sede} onChange={e=>setCfgEd(c=>({...c,sede:e.target.value}))} disabled={!!cfg&&cfgEd.sede===sede}>
               {sedesPropias.map(s=><option key={s.id} value={s.nombre}>{s.nombre}</option>)}
@@ -5338,6 +5587,7 @@ function Turnos({showToast, quien, sedes, emps}){
             <div style={{display:"flex",gap:10,flexWrap:"wrap",marginTop:10}}>
               <div style={{flex:"1 1 130px"}}><label className="label">Días del ciclo</label>
                 <select className="select" value={cfgEd.ciclo_dias} onChange={e=>setCfgEd(c=>({...c,ciclo_dias:Number(e.target.value)}))}>
+                  {![14,21,28].includes(Number(cfgEd.ciclo_dias)) && <option value={cfgEd.ciclo_dias}>{cfgEd.ciclo_dias} días (rotación por bloques)</option>}
                   <option value={14}>14 días (2 personas)</option>
                   <option value={21}>21 días (3 personas)</option>
                   <option value={28}>28 días (4 personas)</option>
@@ -5352,6 +5602,13 @@ function Turnos({showToast, quien, sedes, emps}){
                 ? <span className="muted">Vacía — se carga con <b>turnos_seed.sql</b> desde tu Excel.</span>
                 : <span className="muted">Para reacomodar la rotación completa cambia el orden de los empleados; para un día suelto usa el ✎ del cuadro.</span>}
             </div>
+            {cfg && cfgEd.sede===sede && (cfg.plantilla||[]).length>0 && <div className="card" style={{marginTop:10,fontSize:13,display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+              {pendSede
+                ? <><span style={{flex:"1 1 220px"}}>El cambio de número de personas ya está programado para el <b>{nomFechaLarga(cambioDesde)}</b>.</span>
+                    <button className="btn btn-ghost btn-sm" disabled={busy} onClick={cancelarCambio}>Cancelar el cambio</button></>
+                : <><span style={{flex:"1 1 220px"}}>¿La sede va a rotar con más o menos personas? Arma la rotación por bloques y elige desde qué día empieza.</span>
+                    <button className="btn btn-amber btn-sm" disabled={busy} onClick={()=>{ setVerCfg(false); setVerCambio(true); }}>👥 Cambiar el número de personas</button></>}
+            </div>}
 
             <div className="modal-actions">
               <button className="btn btn-ghost" disabled={busy} onClick={()=>setVerCfg(false)}>Cancelar</button>
@@ -5361,7 +5618,9 @@ function Turnos({showToast, quien, sedes, emps}){
         </div>
       )}
 
-      {verSim && cfg && <SimuladorPersonas cfg={cfg} sede={sede} onClose={()=>setVerSim(false)}/>}
+      {verSim && cfgVig && <SimuladorPersonas cfg={cfgVig} sede={sede} onClose={()=>setVerSim(false)}/>}
+      {verCambio && cfgVig && <CambioPersonas cfg={cfgVig} sede={sede} emps={emps} quien={quien} showToast={showToast} onClose={()=>setVerCambio(false)}
+        onHecho={async()=>{ setVerCambio(false); await cargarCfgs(); cargarMes(); }}/>}
 
       {/* ---- enviar quincena por WhatsApp ---- */}
       {wa && (
@@ -5453,7 +5712,7 @@ function Turnos({showToast, quien, sedes, emps}){
                           <td style={{padding:"4px 6px",border:"1px solid #e2e8f0",background:"#f8fafc",
                                       fontSize:11,fontWeight:900,color:"#64748b"}}>DESCANSA</td>
                           {bloque.map(f=>{ const trab=new Set((porDia[f]||[]).map(x=>String(x.empleado||"").trim()));
-                            const d=listaEmp.filter(n=>!trab.has(String(n||"").trim()));
+                            const d=empDia(f).filter(n=>!trab.has(String(n||"").trim()));
                             return (
                             <td key={f} style={{width:W,padding:"4px 3px",textAlign:"center",border:"1px solid #e2e8f0",
                                                 background:d.length?"#fef2f2":"#ffffff"}}>

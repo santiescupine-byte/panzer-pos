@@ -476,6 +476,17 @@ const db = {
     if(DEMO_MODE||!sb) return null;
     const { data, error } = await sb.rpc('rostro_de',{ p_empleado:empleado }); if(error) throw new Error("Sin conexión con el sistema."); return data||null;
   },
+  // ---- Informe de descuentos de la quincena + autorización con rostro (2026-12-10) ----
+  async informeDescMio(token, operador){
+    if(DEMO_MODE||!sb) return {ok:true, hay:false};
+    const { data, error } = await sb.rpc('descuento_informe_mio',{ p_token:token||'', p_empleado:operador }); if(error) return {ok:false, hay:false}; return data||{hay:false};
+  },
+  async informeDescResponder(o){
+    if(DEMO_MODE||!sb) return {ok:false,error:"No disponible en modo demo."};
+    const { data, error } = await sb.rpc('descuento_informe_responder',{ p_token:o.token||'', p_id:o.id, p_empleado:o.operador, p_accion:o.accion, p_rostro:o.rostro||null,
+      p_dist:(o.dist==null||!isFinite(o.dist))?null:Number(Number(o.dist).toFixed(4)), p_motivo:o.motivo||null, p_sede:o.sede||null });
+    if(error) throw new Error("Sin conexión con el sistema. Revisa el internet e intenta de nuevo."); return data;
+  },
   // Descuentos predefinidos activos (para el POS)
   async getDescuentos(){
     if(DEMO_MODE) return [{id:"d1",nombre:"Empleado 10%",porcentaje:10},{id:"d2",nombre:"Promoción 5%",porcentaje:5}];
@@ -877,6 +888,8 @@ function App(){
   const [llegada,setLlegada]=useState(null);               // {sede,nombre,rol,est}: el cajero debe marcar llegada antes de abrir turno
   const [showRostro,setShowRostro]=useState(false);        // sheet "registrar rostro" (supervisor/admin, o el propio cajero)
   const [autoReg,setAutoReg]=useState(false);              // el cajero logueado puede registrar su propio rostro (autoregistro habilitado y aún no lo tiene)
+  const [infDesc,setInfDesc]=useState(null);               // informe de descuentos de la quincena pendiente de autorizar (lo envía administración)
+  const [showInfDesc,setShowInfDesc]=useState(false);
   const [showPedido,setShowPedido]=useState(false);        // sheet de pedido de productos (franquiciado)
   const [showDevol,setShowDevol]=useState(false);          // sheet de devolución por falla (franquiciado)
   const [menuOpen,setMenuOpen]=useState(false);            // menú lateral de acciones
@@ -931,6 +944,8 @@ function App(){
       db.transferenciasEnTransito(sedeSel).then(a=>setPendTransito(a.length)).catch(()=>{});
       db.misTareas(sedeSel,nombre).then(aplicarTareas).catch(()=>{});
       cargarMiMeta(nombre);
+      // informe de descuentos de la quincena por autorizar (si administración se lo envió)
+      if(!DEMO_MODE) db.informeDescMio((dispositivoLocal()||{}).token, nombre).then(r=>{ if(r&&r.hay&&r.informe){ setInfDesc(r); setShowInfDesc(true); } }).catch(()=>{});
       // El chequeo de inventario es OBLIGATORIO solo para CAJEROS. Supervisor/admin/otros entran directo.
       if(rolArg && rolArg!=='cajero'){ setChequeoHecho(true); }
       else {
@@ -983,7 +998,7 @@ function App(){
     setVentasTurno([]); setPin(""); setPinEmp(null); setCat("Todos"); setQ("");
     cartListo.current=false; setChequeoHecho(false); setDescTicket(null); setPostLiq(false); setInvCierre(false); setLiqEnviada(false);
     setRol(""); setShowVip(false); setShowMaq(false); setShowPedido(false); setShowDevol(false);
-    setLlegada(null); setShowRostro(false); setAutoReg(false);
+    setLlegada(null); setShowRostro(false); setAutoReg(false); setInfDesc(null); setShowInfDesc(false);
   };
   // aplicar/quitar descuento a una línea del carrito (d = {nombre,porcentaje} o null)
   const setLineDesc=(key,d)=>setCart(prev=>prev.map(c=>((c.key||c.producto_id)===key && !c.fijo)?{...c,descId:d?d.id:'',descPct:d?d.porcentaje:0,descNombre:d?d.nombre:null}:c));
@@ -1308,6 +1323,7 @@ function App(){
             {devolBleOn && <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowDevolBLE(true);}}>↩️ Devolución de créditos</button>}
             {asistenciaOn && rol && rol!=='cajero' && <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowRostro(true);}}>🪪 Registrar rostro de cajero</button>}
             {asistenciaOn && rol==='cajero' && autoReg && <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowRostro(true);}}>🪪 Registrar mi rostro</button>}
+            {infDesc && <button className="drawer-item" style={{borderColor:"var(--amber)",color:"var(--amber)"}} onClick={()=>{setMenuOpen(false);setShowInfDesc(true);}}>💸 Mis descuentos de la quincena (por autorizar)</button>}
             <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowVip(true);}}>💳 Membresías</button>
             <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowRecepcion(true);}}>📦 Recibir mercancía{pendTransito>0?(" ("+pendTransito+")"):""}</button>
             {miMeta && <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowMeta(true);}}>🎯 Mi meta del mes</button>}
@@ -1396,6 +1412,7 @@ function App(){
       {showPagos && <PagosSheet sede={sede} operador={operador} turno={turno} onClose={()=>setShowPagos(false)}/>}
       {showCelda && <CeldaSheet sede={sede} operador={operador} onClose={()=>setShowCelda(false)}/>}
       {asistenciaOn && showRostro && <RostroSheet sede={sede} quien={operador} propio={rol==='cajero'} onClose={guardado=>{ setShowRostro(false); if(guardado) setAutoReg(false); }}/>}
+      {showInfDesc && infDesc && <InformeDescSheet data={infDesc} sede={sede} operador={operador} onClose={resp=>{ setShowInfDesc(false); if(resp) setInfDesc(null); }}/>}
       {devolBleOn && showDevolBLE && <DevolucionBLESheet sede={sede} operador={operador} turno={turno} onClose={()=>setShowDevolBLE(false)}/>}
       {showRecibos && (
         <RecibosSheet sede={sede} operador={operador} onClose={()=>setShowRecibos(false)} onCorregir={corregirRecibo}/>
@@ -3047,6 +3064,187 @@ function LlegadaScreen({sede,operador,estado:estadoIni,onListo,onCancelar}){
           <button className="btn-secondary" style={{marginTop:8,opacity:.8}} onClick={onCancelar}>← Volver</button>
         </div>
       )}
+    </div>
+  );
+}
+
+// ============ INFORME DE DESCUENTOS de la quincena + autorización de descuento (2026-12-10) ============
+// Administración lo envía desde Recaudo → Descuentos. El cajero lo ve al entrar al POS y lo autoriza con su rostro (la misma
+// verificación de la llegada: comparación con el rostro registrado + giro de cabeza) o dice con qué no está de acuerdo.
+const INF_TIPO={prestamo:"Préstamos y anticipos", descuadre:"Descuadres de liquidación", faltante:"Faltantes de inventario", otro:"Otros descuentos"};
+const infFecha=d=>{ const s=String(d||'').slice(0,10).split('-'); return s.length===3?(s[2]+"/"+s[1]+"/"+s[0]):""; };
+function InformeDescSheet({data, sede, operador, onClose}){
+  const inf=data.informe;
+  const videoRef=React.useRef(null); const stRef=React.useRef(null); const vivo=React.useRef(true);
+  const [fase,setFase]=useState('leer');   // leer | objetar | dispositivo | cargando | camara | enviando | aprobado | objetado | error
+  const [tieneRostro,setTieneRostro]=useState(!!data.tiene_rostro);
+  const [showReg,setShowReg]=useState(false);
+  const [msg,setMsg]=useState(""); const [guia,setGuia]=useState(""); const [reto,setReto]=useState(null); const [intento,setIntento]=useState(1);
+  const [motivo,setMotivo]=useState(""); const [busy,setBusy]=useState(false); const [hora,setHora]=useState(null);
+  useEffect(()=>()=>{ vivo.current=false; cerrarCamara(stRef.current); },[]);
+  const tok=()=>(dispositivoLocal()||{}).token;
+  const conCamara=fase==='camara'||fase==='enviando';
+  const items=inf.datos||[];
+  const grupos=['prestamo','descuadre','faltante','otro'].map(t=>({t,its:items.filter(i=>i.tipo===t)})).filter(g=>g.its.length);
+  const resto=Math.max(0,(Number(inf.total)||0)-(Number(inf.a_descontar)||0));
+  // La misma verificación de la llegada: de frente → giro de cabeza al azar (prueba de vida) → de frente otra vez
+  const intentoRostro=async(registrados)=>{
+    setGuia("Mira a la cámara"); setReto(null);
+    let t0=Date.now(), mejor=Infinity, caras=0;
+    while(vivo.current && Date.now()-t0<9000){
+      const det=await detectarRostro(videoRef.current);
+      if(det){ caras++; const d=distanciaMin(det.descriptor, registrados); if(d<mejor) mejor=d; if(caras>=2 && mejor<FACE_UMBRAL && Math.abs(giroDe(det))<0.15) break; }
+      else await espera(150);
+    }
+    if(!caras) return {ok:false, motivo:'sin_cara', dist:mejor};
+    if(mejor>=FACE_UMBRAL) return {ok:false, motivo:'no_coincide', dist:mejor};
+    const lado=Math.random()<0.5?'izq':'der'; setReto(lado); setGuia(lado==='izq'?"Gira la cabeza a tu IZQUIERDA":"Gira la cabeza a tu DERECHA");
+    t0=Date.now(); let girado=false;
+    while(vivo.current && Date.now()-t0<8000 && !girado){
+      const det=await detectarRostro(videoRef.current);
+      if(det){ const g=giroDe(det); if(lado==='izq'?g>FACE_GIRO:g<-FACE_GIRO) girado=true; }
+      else await espera(120);
+    }
+    if(!girado) return {ok:false, motivo:'sin_giro', dist:mejor};
+    setReto(null); setGuia("Mira otra vez a la cámara");
+    t0=Date.now(); let conf=Infinity;
+    while(vivo.current && Date.now()-t0<6000){
+      const det=await detectarRostro(videoRef.current);
+      if(det && Math.abs(giroDe(det))<0.2){ conf=distanciaMin(det.descriptor, registrados); if(conf<FACE_UMBRAL) break; }
+      else await espera(150);
+    }
+    if(conf>=FACE_UMBRAL) return {ok:false, motivo:'no_coincide', dist:Math.min(mejor,conf)};
+    return {ok:true, dist:Math.min(mejor,conf)};
+  };
+  const autorizar=async()=>{
+    if(busy) return; setBusy(true); setMsg("");
+    try{
+      if(!tok()){ setFase('dispositivo'); return; }
+      setFase('cargando');
+      const [,registrados]=await Promise.all([cargarFaceApi(setMsg), db.rostroDe(operador)]);
+      if(!registrados||!registrados.length){ setTieneRostro(false); setMsg(""); setFase('leer'); return; }
+      setMsg(""); setFase('camara');
+      stRef.current=await abrirCamara(videoRef.current);
+      let ult=null;
+      for(let n=1;n<=3 && vivo.current;n++){
+        setIntento(n);
+        const r=await intentoRostro(registrados); ult=r;
+        if(r.ok){
+          setFase('enviando'); setGuia("Guardando tu autorización…");
+          const x=await db.informeDescResponder({token:tok(), id:inf.id, operador, accion:'aprobar', rostro:'ok', dist:r.dist, sede});
+          cerrarCamara(stRef.current); stRef.current=null;
+          if(!x||!x.ok){ if(x&&x.codigo==='DISPOSITIVO'){ setMsg(x.error); setFase('dispositivo'); return; } throw new Error((x&&x.error)||"No se pudo guardar la autorización."); }
+          setHora(x.respondido_en||new Date().toISOString()); setFase('aprobado'); return;
+        }
+        setMsg(r.motivo==='no_coincide'?"El rostro no coincide con el registrado.":r.motivo==='sin_giro'?"No se detectó el giro de cabeza. Inténtalo más despacio.":"No se detectó ninguna cara. Acércate y busca luz de frente.");
+        if(n<3) await espera(1500);
+      }
+      cerrarCamara(stRef.current); stRef.current=null;
+      if(!vivo.current) return;
+      const noCoincide=!!(ult&&ult.motivo==='no_coincide');
+      db.informeDescResponder({token:tok(), id:inf.id, operador, accion:'fallo', rostro:noCoincide?'no_coincide':'no_verificado', dist:ult&&isFinite(ult.dist)?ult.dist:null, sede}).catch(()=>{});
+      setMsg(noCoincide?"El rostro no coincidió con el registrado. La autorización NO quedó guardada.":"No se pudo verificar tu rostro. La autorización NO quedó guardada: busca luz de frente e inténtalo otra vez.");
+      setFase('error');
+    }catch(e){ cerrarCamara(stRef.current); stRef.current=null; setMsg(e.message||String(e)); setFase('error'); }
+    finally{ setBusy(false); }
+  };
+  const objetar=async()=>{
+    if(busy) return; if(motivo.trim().length<5){ setMsg("Escribe con qué no estás de acuerdo."); return; }
+    setBusy(true); setMsg("");
+    try{ const x=await db.informeDescResponder({token:tok(), id:inf.id, operador, accion:'objetar', motivo:motivo.trim(), sede});
+      if(!x||!x.ok) throw new Error((x&&x.error)||"No se pudo enviar.");
+      setFase('objetado');
+    }catch(e){ setMsg(e.message||String(e)); }
+    finally{ setBusy(false); }
+  };
+  const respondido=fase==='aprobado'||fase==='objetado';
+  const cerrar=()=>{ if(!busy) onClose(respondido); };
+  const caja={flex:"1 1 150px",padding:"10px 12px",borderRadius:12,background:"var(--sf2)",border:"1px solid var(--bd)"};
+  const aviso=(color,txt)=><div style={{margin:"10px 0",padding:"10px 12px",borderRadius:12,background:"var(--"+color+"-d)",border:"1px solid var(--"+color+")",color:"var(--"+color+")",fontWeight:700,fontSize:14}}>{txt}</div>;
+  return (
+    <div>
+    <div className="sheet-bg">
+      <div className="sheet" style={{maxWidth:560,maxHeight:"94vh"}}>
+        <div className="sheet-handle"/>
+        <div className="card-t">💸 Tus descuentos de la {inf.periodo}</div>
+        {(fase==='leer'||fase==='objetar') && (<div>
+          <div className="header-sub" style={{marginBottom:10,fontSize:13}}>Hola, {String(operador).split(' ')[0]}. Esto es lo que administración tiene registrado para descontarte en esta quincena. Revísalo con calma: si estás de acuerdo, lo autorizas con tu rostro; si algo no te cuadra, dilo aquí mismo.</div>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:6}}>
+            <div style={caja}><div className="header-sub">Se descuenta en esta quincena</div><div style={{fontSize:24,fontWeight:900,color:"var(--red)"}}>{fmt(inf.a_descontar)}</div></div>
+            {resto>0 && <div style={caja}><div className="header-sub">Queda para las siguientes</div><div style={{fontSize:24,fontWeight:900}}>{fmt(resto)}</div></div>}
+          </div>
+          {grupos.map(g=>(<div key={g.t}>
+            <div style={{fontWeight:800,fontSize:13,margin:"12px 0 6px",color:"var(--tb)"}}>{INF_TIPO[g.t]}</div>
+            {g.its.map(i=>(<div key={i.id} style={{padding:"9px 11px",border:"1px solid var(--bd)",borderRadius:10,marginBottom:6}}>
+              <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"flex-start"}}><b style={{fontSize:14}}>{i.concepto||INF_TIPO[i.tipo]}</b><b style={{whiteSpace:"nowrap",fontSize:15}}>{fmt(i.cuota)}</b></div>
+              <div className="header-sub" style={{fontSize:12,marginTop:2}}>{infFecha(i.fecha)}{i.sede?(" · "+i.sede):""}{i.asignado_por?(" · lo asignó "+i.asignado_por):""}</div>
+              {i.tipo==='faltante' && (((i.detalle||{}).items)||[]).map((p,k)=><div key={k} className="header-sub" style={{fontSize:12}}>{p.unidades} × {p.producto} — {fmt(p.valor)}</div>)}
+              {Number(i.abonado)>0 && <div className="header-sub" style={{fontSize:12}}>Valor {fmt(i.monto)} · ya se te descontaron {fmt(i.abonado)}</div>}
+              {Number(i.saldo)>Number(i.cuota) && <div className="header-sub" style={{fontSize:12}}>Debes {fmt(i.saldo)}; en esta quincena solo se descuentan {fmt(i.cuota)}.</div>}
+            </div>))}
+          </div>))}
+          <div className="result-row" style={{marginTop:6}}><span className="result-label" style={{fontWeight:800}}>Total a descontar en esta quincena</span><span className="result-value" style={{fontWeight:900,color:"var(--red)",fontSize:17}}>{fmt(inf.a_descontar)}</span></div>
+          <div style={{margin:"14px 0 10px",padding:"12px 13px",borderRadius:12,background:"var(--sf2)",border:"1px solid var(--bd2)"}}>
+            <div style={{fontWeight:800,marginBottom:6,color:"var(--tb)"}}>✍️ Autorización de descuento</div>
+            <div style={{fontSize:13,lineHeight:1.55}}>{inf.texto}</div>
+          </div>
+          {msg && aviso('red',"⛔ "+msg)}
+          {fase==='leer' && (<div>
+            {!tieneRostro && <div style={{margin:"10px 0",padding:"10px 12px",borderRadius:12,background:"var(--amber-d)",border:"1px solid var(--amber)",color:"var(--amber)",fontSize:13,fontWeight:700}}>
+              ⚠️ Para autorizar necesitas tener el rostro registrado. {data.autoregistro?"Regístralo ahora (una sola vez, toma unos segundos).":"Pídele al supervisor que lo registre en esta tablet."}
+              {data.autoregistro && <button className="btn-secondary" style={{marginTop:8}} disabled={busy} onClick={()=>setShowReg(true)}>🪪 Registrar mi rostro</button>}
+            </div>}
+            <button className="btn-primary" style={{marginTop:6}} disabled={busy||!tieneRostro} onClick={autorizar}>✅ Estoy de acuerdo: autorizar con mi rostro</button>
+            <button className="btn-secondary" style={{marginTop:8}} disabled={busy} onClick={()=>{ setMsg(""); setFase('objetar'); }}>✋ No estoy de acuerdo</button>
+            <button className="btn-secondary" style={{marginTop:8,opacity:.8}} disabled={busy} onClick={cerrar}>Ahora no, lo reviso después</button>
+            <div className="header-sub" style={{textAlign:"center",marginTop:10,fontSize:11}}>Enviado por {inf.enviado_por||"administración"} el {infFecha(inf.enviado_en)}. La cámara verifica tu rostro; no se guardan fotos.</div>
+          </div>)}
+          {fase==='objetar' && (<div>
+            <label className="label" style={{marginTop:6}}>¿Con qué no estás de acuerdo?</label>
+            <textarea className="input" rows={3} style={{width:"100%",resize:"vertical"}} maxLength={600} autoFocus placeholder="Ej: el faltante del 2 de diciembre no es mío, ese día no trabajé…" value={motivo} onChange={e=>setMotivo(e.target.value)}/>
+            <button className="btn-primary" style={{marginTop:8}} disabled={busy||motivo.trim().length<5} onClick={objetar}>{busy?"Enviando…":"Enviar a administración"}</button>
+            <button className="btn-secondary" style={{marginTop:8,opacity:.8}} disabled={busy} onClick={()=>{ setMsg(""); setFase('leer'); }}>← Volver al informe</button>
+          </div>)}
+        </div>)}
+        {fase==='dispositivo' && <DispositivoForm sede={sede} msg={msg||("Para autorizar los descuentos, esta tablet tiene que estar autorizada para "+sede+". El administrador genera el código en Admin → Puntualidad → Tablets.")} onListo={()=>{ setMsg(""); setFase('leer'); }} onCancelar={()=>{ setMsg(""); setFase('leer'); }}/>}
+        {(fase==='cargando'||conCamara) && (
+          <div style={{textAlign:"center"}}>
+            <div className="header-sub" style={{marginBottom:8,fontSize:13}}>Vas a autorizar el descuento de <b>{fmt(inf.a_descontar)}</b> de la {inf.periodo}.</div>
+            {fase==='cargando' && <div style={{padding:"22px 0"}}><div style={{fontSize:38}}>⏳</div><div className="header-sub" style={{marginTop:8}}>{msg||"Preparando la cámara…"}</div></div>}
+            <div style={{position:"relative",display:conCamara?"block":"none"}}>
+              <video ref={videoRef} playsInline muted autoPlay style={{width:"100%",maxWidth:420,borderRadius:16,transform:"scaleX(-1)",background:"#000",border:"3px solid "+(reto?"var(--amber)":"var(--blue)")}}/>
+              {reto && <div style={{position:"absolute",top:"40%",[reto==='izq'?'left':'right']:12,fontSize:56,lineHeight:1,textShadow:"0 2px 8px #000"}}>{reto==='izq'?"👈":"👉"}</div>}
+            </div>
+            {conCamara && <div style={{fontSize:20,fontWeight:900,marginTop:10,color:reto?"var(--amber)":"var(--tb)"}}>{guia}</div>}
+            {fase==='camara' && <div className="header-sub" style={{marginTop:4}}>Intento {intento} de 3</div>}
+            {conCamara && msg && aviso('red',msg)}
+          </div>
+        )}
+        {fase==='error' && (<div>
+          {aviso('red',"⛔ "+msg)}
+          <button className="btn-primary" onClick={()=>{ setMsg(""); setFase('leer'); }}>Volver al informe</button>
+        </div>)}
+        {fase==='aprobado' && (
+          <div style={{textAlign:"center",padding:"22px 14px",borderRadius:16,background:"var(--green-d)",border:"2px solid var(--green)"}}>
+            <div style={{fontSize:54,lineHeight:1}}>✅</div>
+            <div style={{fontSize:20,fontWeight:900,color:"var(--green)",marginTop:6}}>DESCUENTO AUTORIZADO</div>
+            <div style={{fontSize:26,fontWeight:900,margin:"6px 0"}}>{fmt(inf.a_descontar)}</div>
+            <div className="header-sub" style={{fontSize:13}}>{operador} · {inf.periodo}</div>
+            <div className="header-sub" style={{marginTop:6}}>Rostro verificado ✓ · {infFecha(hora)} {horaCorta(hora)}</div>
+            <button className="btn-primary" style={{marginTop:14}} onClick={()=>onClose(true)}>Listo</button>
+          </div>
+        )}
+        {fase==='objetado' && (
+          <div style={{textAlign:"center",padding:"22px 14px",borderRadius:16,background:"var(--amber-d)",border:"2px solid var(--amber)"}}>
+            <div style={{fontSize:54,lineHeight:1}}>✋</div>
+            <div style={{fontSize:20,fontWeight:900,color:"var(--amber)",marginTop:6}}>TU DESACUERDO QUEDÓ ENVIADO</div>
+            <div className="header-sub" style={{marginTop:6,fontSize:13}}>Administración lo va a revisar contigo antes del pago de la quincena. No autorizaste nada.</div>
+            <button className="btn-primary" style={{marginTop:14}} onClick={()=>onClose(true)}>Listo</button>
+          </div>
+        )}
+      </div>
+    </div>
+    {showReg && <RostroSheet sede={sede} quien={operador} propio={true} onClose={guardado=>{ setShowReg(false); if(guardado) setTieneRostro(true); }}/>}
     </div>
   );
 }

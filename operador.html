@@ -3089,6 +3089,8 @@ function InformeDescSheet({ data, sede, operador, onClose }) {
   const grupos = ['prestamo', 'descuadre', 'faltante', 'otro'].map((t) => ({ t, its: items.filter((i) => i.tipo === t) })).filter((g) => g.its.length);
   const resto = Math.max(0, (Number(inf.total) || 0) - (Number(inf.a_descontar) || 0));
 
+  const fav = inf.favor || null,favAp = fav && fav.aplicado || [],favUsado = fav ? Number(fav.aplicado_total) || 0 : 0,favDisp = fav ? Number(fav.disponible) || 0 : 0;
+
   const intentoRostro = async (registrados) => {
     setGuia("Mira a la cámara");setReto(null);
     let t0 = Date.now(),mejor = Infinity,caras = 0;
@@ -3172,7 +3174,8 @@ function InformeDescSheet({ data, sede, operador, onClose }) {
     React.createElement("div", { className: "header-sub", style: { marginBottom: 10, fontSize: 13 } }, "Hola, ", String(operador).split(' ')[0], ". Esto es lo que administraci\xF3n tiene registrado para descontarte en esta quincena. Rev\xEDsalo con calma: si est\xE1s de acuerdo, lo autorizas con tu rostro; si algo no te cuadra, dilo aqu\xED mismo."),
     React.createElement("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 6 } },
     React.createElement("div", { style: caja }, React.createElement("div", { className: "header-sub" }, "Se descuenta en esta quincena"), React.createElement("div", { style: { fontSize: 24, fontWeight: 900, color: "var(--red)" } }, fmt(inf.a_descontar))),
-    resto > 0 && React.createElement("div", { style: caja }, React.createElement("div", { className: "header-sub" }, "Queda para las siguientes"), React.createElement("div", { style: { fontSize: 24, fontWeight: 900 } }, fmt(resto)))
+    resto > 0 && React.createElement("div", { style: caja }, React.createElement("div", { className: "header-sub" }, "Queda para las siguientes"), React.createElement("div", { style: { fontSize: 24, fontWeight: 900 } }, fmt(resto))),
+    favUsado > 0 && React.createElement("div", { style: caja }, React.createElement("div", { className: "header-sub" }, "Ya se rest\xF3 de tu saldo a favor"), React.createElement("div", { style: { fontSize: 24, fontWeight: 900, color: "var(--green)" } }, fmt(favUsado)))
     ),
     grupos.map((g) => React.createElement("div", { key: g.t },
     React.createElement("div", { style: { fontWeight: 800, fontSize: 13, margin: "12px 0 6px", color: "var(--tb)" } }, INF_TIPO[g.t]),
@@ -3180,10 +3183,19 @@ function InformeDescSheet({ data, sede, operador, onClose }) {
     React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" } }, React.createElement("b", { style: { fontSize: 14 } }, i.concepto || INF_TIPO[i.tipo]), React.createElement("b", { style: { whiteSpace: "nowrap", fontSize: 15 } }, fmt(i.cuota))),
     React.createElement("div", { className: "header-sub", style: { fontSize: 12, marginTop: 2 } }, infFecha(i.fecha), i.sede ? " · " + i.sede : "", i.asignado_por ? " · lo asignó " + i.asignado_por : ""),
     i.tipo === 'faltante' && ((i.detalle || {}).items || []).map((p, k) => React.createElement("div", { key: k, className: "header-sub", style: { fontSize: 12 } }, p.unidades, " \xD7 ", p.producto, " \u2014 ", fmt(p.valor))),
-    Number(i.abonado) > 0 && React.createElement("div", { className: "header-sub", style: { fontSize: 12 } }, "Valor ", fmt(i.monto), " \xB7 ya se te descontaron ", fmt(i.abonado)),
+    Number(i.abonado) > 0 && React.createElement("div", { className: "header-sub", style: { fontSize: 12 } }, "Valor ", fmt(i.monto), Number(i.favor) > 0 ? " · se restaron " + fmt(i.favor) + " de tu saldo a favor" : "", Number(i.abonado) - (Number(i.favor) || 0) > 0 ? " · ya se te descontaron " + fmt(Number(i.abonado) - (Number(i.favor) || 0)) : ""),
     Number(i.saldo) > Number(i.cuota) && React.createElement("div", { className: "header-sub", style: { fontSize: 12 } }, "Debes ", fmt(i.saldo), "; en esta quincena solo se descuentan ", fmt(i.cuota), ".")
     ))
     )),
+    (favUsado > 0 || favDisp > 0) && React.createElement("div", null,
+    React.createElement("div", { style: { fontWeight: 800, fontSize: 13, margin: "12px 0 6px", color: "var(--green)" } }, "\uD83D\uDC9A Tu saldo a favor por sobrantes de efectivo"),
+    React.createElement("div", { style: { padding: "9px 11px", border: "1px solid var(--green)", borderRadius: 10, marginBottom: 6 } },
+    React.createElement("div", { className: "header-sub", style: { fontSize: 12, marginBottom: 4 } }, "Cuando en tus liquidaciones del recaudo sobra efectivo, ese valor queda a tu favor y se resta de tus faltantes de inventario y descuadres antes de descontarte."),
+    favAp.map((a, k) => React.createElement("div", { key: k, style: { display: "flex", justifyContent: "space-between", gap: 10, fontSize: 13, padding: "2px 0" } }, React.createElement("span", null, a.concepto || INF_TIPO[a.tipo] || "Descuento", " ", React.createElement("span", { className: "header-sub", style: { fontSize: 11 } }, "(", infFecha(a.fecha), ", de ", fmt(a.monto), ")")), React.createElement("b", { style: { whiteSpace: "nowrap", color: "var(--green)" } }, "\u2212", fmt(a.valor)))),
+    favUsado > 0 && React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 10, fontSize: 13, fontWeight: 800, borderTop: "1px solid var(--bd)", marginTop: 4, paddingTop: 4 } }, React.createElement("span", null, "Ya restado"), React.createElement("span", { style: { color: "var(--green)" } }, "\u2212", fmt(favUsado))),
+    favDisp > 0 && React.createElement("div", { className: "header-sub", style: { fontSize: 12, marginTop: 4 } }, "Te quedan ", fmt(favDisp), " a favor para los faltantes que salgan despu\xE9s.")
+    )
+    ),
     React.createElement("div", { className: "result-row", style: { marginTop: 6 } }, React.createElement("span", { className: "result-label", style: { fontWeight: 800 } }, "Total a descontar en esta quincena"), React.createElement("span", { className: "result-value", style: { fontWeight: 900, color: "var(--red)", fontSize: 17 } }, fmt(inf.a_descontar))),
     React.createElement("div", { style: { margin: "14px 0 10px", padding: "12px 13px", borderRadius: 12, background: "var(--sf2)", border: "1px solid var(--bd2)" } },
     React.createElement("div", { style: { fontWeight: 800, marginBottom: 6, color: "var(--tb)" } }, "\u270D\uFE0F Autorizaci\xF3n de descuento"),

@@ -1177,6 +1177,13 @@ const db = {
   async descuentoInformeCancelar(token, id){
     const {data,error}=await sb.rpc('descuento_informe_cancelar',{p_token:token,p_id:id}); if(error) throw error; return data;
   },
+  // ---- Saldo a favor del cajero por sobrantes de efectivo del Recaudo (2026-12-13) ----
+  async descuentosFavorAplicar(token){
+    const {data,error}=await sb.rpc('descuentos_favor_aplicar',{p_token:token}); if(error) throw error; return data;
+  },
+  async descuentoFavorEstado(token, id, activo, motivo){
+    const {data,error}=await sb.rpc('descuento_favor_estado',{p_token:token,p_id:id,p_activo:!!activo,p_motivo:motivo||null}); if(error) throw error; return data;
+  },
   async descuentoEstado(token, id, activo, motivo){
     const {data,error}=await sb.rpc('descuento_estado',{p_token:token,p_id:id,p_activo:!!activo,p_motivo:motivo||null}); if(error) throw error; return data;
   },
@@ -2991,7 +2998,10 @@ const descQRango=q=>{ const [y,m,h]=String(q).split('-').map(Number); const mm=S
   return h===1?{desde:y+'-'+mm+'-01',hasta:y+'-'+mm+'-15'}:{desde:y+'-'+mm+'-16',hasta:y+'-'+mm+'-'+String(new Date(y,m,0).getDate()).padStart(2,'0')}; };
 const descQTxt=(desde,hasta)=>"quincena del "+Number(String(desde).slice(8,10))+" al "+Number(String(hasta).slice(8,10))+" de "+MES_NOM[Number(String(desde).slice(5,7))-1].toLowerCase();
 const descConcepto=c=>c.concepto||DESC_TIPO[descTipo(c)].l;
-const descAbonoTxt=a=>a.origen==='nomina'?("nómina, "+descQTxt(a.desde,a.hasta)):a.origen==='recaudo'?"marcado como aplicado en Recaudo":((a.desde&&a.hasta)?("descontado en la "+descQTxt(a.desde,a.hasta)):"abono aparte");
+// Saldo a favor: lo que al cajero le sobró de efectivo en un ciclo de recaudo se resta de sus faltantes de inventario y descuadres (abonos de origen 'favor')
+const descFavorDe=c=>(c.abonos||[]).reduce((a,x)=>a+(x.origen==='favor'?(Number(x.valor)||0):0),0);
+const descAbReal=c=>Math.max(0,(Number(c.abonado)||0)-descFavorDe(c));   // lo descontado de verdad: nómina, a mano o marcado en Recaudo
+const descAbonoTxt=a=>a.origen==='favor'?"saldo a favor por sobrantes de efectivo":a.origen==='nomina'?("nómina, "+descQTxt(a.desde,a.hasta)):a.origen==='recaudo'?"marcado como aplicado en Recaudo":((a.desde&&a.hasta)?("descontado en la "+descQTxt(a.desde,a.hasta)):"abono aparte");
 const descItemsTxt=c=>(((c.detalle||{}).items)||[]).map(i=>(Number(i.unidades)||0)+" × "+i.producto).join(", ");
 const descTurnoTxt=c=>{ const d=c.detalle||{}; if(!d.fin) return ""; return "turno del "+descFecha(fLocalDia(d.inicio||d.fin))+(d.inicio?(" "+fLocalHora(d.inicio)+" a "+fLocalHora(d.fin)):""); };
 // lo que se descontaría en la quincena que termina en finQ: la cuota, sin pasar del saldo
@@ -3002,23 +3012,35 @@ const descAutTope=(c,finQ)=>!c.autorizado?0:(!c.aut_hasta?Infinity:(String(c.aut
 const descAutTxt=c=>!c.autorizado?"⚠ sin autorización":(c.aut_hasta?("✓ autorizó en el POS · quincena hasta el "+descFecha(String(c.aut_hasta).slice(0,10))+(c.aut_cuota!=null?(" · "+fmt(c.aut_cuota)):"")):"✓ autorización firmada");
 
 // Estado de cuenta imprimible para entregar al empleado
-function descInformeHtml(nombre, cuentas, hoy, quien){
+function descInformeHtml(nombre, cuentas, hoy, quien, fav){
   const esc=v=>String(v==null?"":v).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
   const $=n=>"$"+Math.round(Number(n)||0).toLocaleString('es-CO');
   const qAct=quincenaDe(hoy), rq=descQRango(qAct), corte=sumaDias(hoy,-90);
   const vivos=cuentas.filter(descVivo).sort((a,b)=>DESC_ORDEN.indexOf(descTipo(a))-DESC_ORDEN.indexOf(descTipo(b))||String(a.fecha).localeCompare(String(b.fecha)));
   const total=vivos.reduce((a,c)=>a+descSaldo(c),0), prox=vivos.reduce((a,c)=>a+descCuotaProx(c,rq.hasta),0);
-  const abonos=[]; cuentas.forEach(c=>(c.abonos||[]).forEach(a=>{ const f=String(a.hasta||a.creado_en||'').slice(0,10); if(f>=corte) abonos.push({c,a,f}); }));
+  const abonos=[]; cuentas.forEach(c=>(c.abonos||[]).forEach(a=>{ const f=String(a.hasta||a.creado_en||'').slice(0,10); if(f>=corte && a.origen!=='favor') abonos.push({c,a,f}); }));
+  // saldo a favor por sobrantes de efectivo: de dónde salió y en qué se usó
+  const F=fav||{ent:[],total:0,usado:0,disp:0}, fEnt=(F.ent||[]).filter(f=>f.activo!==false), fUso=cuentas.filter(c=>descFavorDe(c)>0);
+  const favHtml=(fEnt.length||fUso.length)?('<h2>Saldo a favor por sobrantes de efectivo</h2>'+
+    '<div class="nota" style="margin-bottom:6px">Cuando en un ciclo de recaudo al trabajador le sobra efectivo en sus liquidaciones, ese valor queda a su favor y se resta de sus faltantes de inventario y de sus descuadres. Lo que no se use queda guardado para después; no se paga en dinero.</div>'+
+    '<table><thead><tr><th>Recaudo del</th><th>Sede</th><th class="r">A favor</th></tr></thead><tbody>'+
+    fEnt.map(f=>'<tr><td class="nw">'+esc(descFecha(f.fecha))+'</td><td>'+esc(f.sede||"")+'</td><td class="r">'+$(f.valor)+'</td></tr>').join('')+
+    '</tbody><tfoot><tr><td colspan="2" class="r b">Total a favor</td><td class="r b">'+$(F.total)+'</td></tr></tfoot></table>'+
+    (fUso.length?('<table><thead><tr><th>Se restó de</th><th class="r">Valor del descuento</th><th class="r">Restado con saldo a favor</th></tr></thead><tbody>'+
+      fUso.map(c=>'<tr><td>'+esc(DESC_TIPO[descTipo(c)].l)+': '+esc(descConcepto(c))+' ('+esc(descFecha(c.fecha))+')</td><td class="r">'+$(c.monto)+'</td><td class="r">'+$(descFavorDe(c))+'</td></tr>').join('')+
+      '</tbody><tfoot><tr><td colspan="2" class="r b">Total restado</td><td class="r b">'+$(F.usado)+'</td></tr></tfoot></table>'):'')+
+    '<div style="font-weight:bold;text-align:right;margin-top:8px">Saldo a favor sin usar: '+$(F.disp)+'</div>'):'';
   abonos.sort((x,y)=>x.f.localeCompare(y.f));
   const totAb=abonos.reduce((s,x)=>s+(Number(x.a.valor)||0),0);
   const anulados=cuentas.filter(c=>c.activo===false && descSaldo(c)>0 && String(c.creado_en||c.fecha).slice(0,10)>=corte);
   const detalle=c=>{ const t=descTipo(c); let h='<b>'+esc(descConcepto(c))+'</b>';
     if(t==='faltante'){ h+='<div class="nota">'+esc(descTurnoTxt(c))+'</div>'+((((c.detalle||{}).items)||[]).map(i=>'<div class="nota">'+esc((Number(i.unidades)||0)+' × '+i.producto)+' — '+$(i.valor)+'</div>').join('')); }
-    if(t==='descuadre' && c.recaudo) h+='<div class="nota">Asignado en el recaudo por '+esc(c.recaudo.tesorero||c.creado_por||'tesorería')+'</div>';
+    if(t==='descuadre' && c.recaudo) h+='<div class="nota">'+(c.recaudo.auto?'Cargado automáticamente al cerrar el recaudo':('Asignado en el recaudo por '+esc(c.recaudo.tesorero||c.creado_por||'tesorería')))+'</div>';
+    if(descFavorDe(c)>0) h+='<div class="nota">Ya se restaron '+$(descFavorDe(c))+' de su saldo a favor</div>';
     return h; };
   const porTipo=DESC_ORDEN.map(t=>({t,cs:vivos.filter(c=>descTipo(c)===t)})).filter(g=>g.cs.length);
   const bloques=porTipo.map(g=>{ const sub=g.cs.reduce((a,c)=>a+descSaldo(c),0);
-    return '<h2>'+esc(DESC_TIPO[g.t].p)+'</h2><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Sede</th><th class="r">Valor</th><th class="r">Ya descontado</th><th class="r">Saldo</th><th class="r">Cuota por quincena</th></tr></thead><tbody>'+
+    return '<h2>'+esc(DESC_TIPO[g.t].p)+'</h2><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Sede</th><th class="r">Valor</th><th class="r">Ya descontado o restado</th><th class="r">Saldo</th><th class="r">Cuota por quincena</th></tr></thead><tbody>'+
       g.cs.map(c=>'<tr><td class="nw">'+esc(descFecha(c.fecha))+'</td><td>'+detalle(c)+'</td><td>'+esc(c.sede||"")+'</td><td class="r">'+$(c.monto)+'</td><td class="r">'+$(c.abonado)+'</td><td class="r b red">'+$(descSaldo(c))+'</td><td class="r">'+$(Math.min(descSaldo(c),Number(c.cuota)||0))+'</td></tr>').join('')+
       '</tbody><tfoot><tr><td colspan="5" class="r b">Subtotal</td><td class="r b red">'+$(sub)+'</td><td></td></tr></tfoot></table>'; }).join('');
   return '<!doctype html><html><head><meta charset="utf-8"><title>Descuentos '+esc(nombre)+' '+esc(hoy)+'</title>'+
@@ -3030,27 +3052,30 @@ function descInformeHtml(nombre, cuentas, hoy, quien){
     '<h1>ESTADO DE CUENTA DE DESCUENTOS</h1><div class="meta">PANZER CARWASH · KEMI LABO S.A.S.<br>Empleado: <b style="font-size:15px">'+esc(nombre)+'</b><br>Fecha de corte: <b>'+esc(descFecha(hoy))+'</b> · Generado por: '+esc(quien||"administración")+'</div>'+
     '<div class="kpis"><div class="kpi"><div class="l">Total pendiente por descontar</div><div class="v red">'+$(total)+'</div></div>'+
     '<div class="kpi"><div class="l">Se descuenta en la '+esc(descQTxt(rq.desde,rq.hasta))+'</div><div class="v">'+$(prox)+'</div></div>'+
-    '<div class="kpi"><div class="l">Queda para después</div><div class="v">'+$(total-prox)+'</div></div></div>'+
-    (vivos.length===0?'<p><b>No tiene descuentos pendientes.</b></p>':bloques+'<div style="font-size:18px;font-weight:bold;text-align:right;margin-top:14px">TOTAL PENDIENTE: '+$(total)+'</div>')+
+    '<div class="kpi"><div class="l">Queda para después</div><div class="v">'+$(total-prox)+'</div></div>'+
+    (F.total>0?('<div class="kpi"><div class="l">Saldo a favor ya restado</div><div class="v">'+$(F.usado)+'</div></div>'):'')+'</div>'+
+    (vivos.length===0?'<p><b>No tiene descuentos pendientes.</b></p>':bloques+'<div style="font-size:18px;font-weight:bold;text-align:right;margin-top:14px">TOTAL PENDIENTE: '+$(total)+'</div>')+favHtml+
     (abonos.length?('<h2>Lo que ya se descontó (últimos 90 días)</h2><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Cómo</th><th class="r">Valor</th></tr></thead><tbody>'+
       abonos.map(x=>'<tr><td class="nw">'+esc(descFecha(x.f))+'</td><td>'+esc(DESC_TIPO[descTipo(x.c)].l)+': '+esc(descConcepto(x.c))+'</td><td>'+esc(descAbonoTxt(x.a))+'</td><td class="r">'+$(x.a.valor)+'</td></tr>').join('')+
       '</tbody><tfoot><tr><td colspan="3" class="r b">Total descontado</td><td class="r b">'+$(totAb)+'</td></tr></tfoot></table>'):'')+
     (anulados.length?('<h2>Anulados (no se descuentan)</h2><table><thead><tr><th>Fecha</th><th>Concepto</th><th class="r">Valor</th><th>Motivo</th></tr></thead><tbody>'+
       anulados.map(c=>'<tr><td class="nw">'+esc(descFecha(c.fecha))+'</td><td>'+esc(DESC_TIPO[descTipo(c)].l)+': '+esc(descConcepto(c))+'</td><td class="r">'+$(descSaldo(c))+'</td><td>'+esc(c.nota_cierre||"")+'</td></tr>').join('')+'</tbody></table>'):'')+
-    '<div style="break-inside:avoid;page-break-inside:avoid"><div class="pie">Este documento reúne todo lo que la empresa tiene registrado para descontar al trabajador: préstamos y anticipos, descuadres de liquidación, faltantes de inventario y otros descuentos. Los faltantes de inventario van a precio de venta. '+
+    '<div style="break-inside:avoid;page-break-inside:avoid"><div class="pie">Este documento reúne todo lo que la empresa tiene registrado para descontar al trabajador: préstamos y anticipos, descuadres de liquidación, faltantes de inventario y otros descuentos. Los faltantes de inventario van a precio de venta. Los saldos ya tienen restado el saldo a favor del trabajador por sobrantes de efectivo. '+
     'La cuota por quincena es lo máximo que se descuenta de cada concepto en una quincena; lo que no alcance pasa a la siguiente. Los descuentos por nómina se hacen con la autorización escrita del trabajador y sin afectar el salario mínimo. '+
     'Si no está de acuerdo con algún valor, repórtelo a administración antes del pago de la quincena.</div>'+
     '<div class="firmas"><div>Recibí y conozco este estado de cuenta<br>'+esc(nombre)+'<br>C.C. ____________________</div><div>Administración<br>'+esc(quien||"")+'</div></div></div>'+
     '<button onclick="window.print()" style="margin-top:22px;padding:10px 16px;font-size:14px;cursor:pointer">🖨 Imprimir / guardar PDF</button></body></html>';
 }
 // Resumen corto para enviar por WhatsApp
-function descResumenTxt(nombre, cuentas, hoy){
+function descResumenTxt(nombre, cuentas, hoy, fav){
   const rq=descQRango(quincenaDe(hoy)), vivos=cuentas.filter(descVivo).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha)));
-  if(!vivos.length) return "Hola "+String(nombre).split(' ')[0]+". A hoy "+descFecha(hoy)+" no tienes descuentos pendientes en Panzer.";
+  const F=fav||{total:0,usado:0,disp:0};
+  if(!vivos.length) return "Hola "+String(nombre).split(' ')[0]+". A hoy "+descFecha(hoy)+" no tienes descuentos pendientes en Panzer."+(F.usado>0?(" Tu saldo a favor por sobrantes de efectivo cubrió "+fmt(F.usado)+"."):"")+(F.disp>0?(" Te quedan "+fmt(F.disp)+" de saldo a favor para después."):"");
   const total=vivos.reduce((a,c)=>a+descSaldo(c),0), prox=vivos.reduce((a,c)=>a+descCuotaProx(c,rq.hasta),0);
   const L=["Hola "+String(nombre).split(' ')[0]+". Este es el estado de tus descuentos en Panzer al "+descFecha(hoy)+":",""];
   vivos.forEach(c=>{ const t=descTipo(c); L.push("• "+descFecha(c.fecha)+" · "+DESC_TIPO[t].l+(c.concepto?(": "+c.concepto):"")+(t==='faltante'&&descItemsTxt(c)?(" ("+descItemsTxt(c)+")"):"")+(c.sede?(" · "+c.sede):"")+" — "+fmt(descSaldo(c))+(Number(c.abonado)>0?(" (de "+fmt(c.monto)+")"):"")); });
   L.push("", "Total pendiente: "+fmt(total), "En la "+descQTxt(rq.desde,rq.hasta)+" se descuenta: "+fmt(prox)); if(total-prox>0) L.push("Queda para después: "+fmt(total-prox));
+  if(F.usado>0) L.push("Ya está restado tu saldo a favor por sobrantes de efectivo: "+fmt(F.usado));
   L.push("", "Si algún valor no te cuadra, avísale a administración antes del pago.");
   return L.join(String.fromCharCode(10));
 }
@@ -3146,9 +3171,17 @@ function descDocHtml(i){
   const det=x=>{ let h='<b>'+esc(x.concepto||DESC_TIPO[x.tipo].l)+'</b>';
     if(x.tipo==='faltante') h+=((((x.detalle||{}).items)||[]).map(p=>'<div class="nota">'+esc((Number(p.unidades)||0)+' × '+p.producto)+' — '+$(p.valor)+'</div>').join(''));
     if(x.asignado_por) h+='<div class="nota">Asignado en el recaudo por '+esc(x.asignado_por)+'</div>';
+    if(Number(x.favor)>0) h+='<div class="nota">Ya se restaron '+$(x.favor)+' de su saldo a favor</div>';
     return h; };
+  const fv=i.favor||null, fvAp=(fv&&fv.aplicado)||[];
+  const favHtml=(fv&&(Number(fv.aplicado_total)>0||Number(fv.disponible)>0))?('<h2>Saldo a favor por sobrantes de efectivo</h2>'+
+    '<div class="nota" style="margin-bottom:6px">Lo que al trabajador le sobró de efectivo en sus liquidaciones del Recaudo. Se resta de sus faltantes de inventario y descuadres antes de descontar por nómina.</div>'+
+    (fvAp.length?('<table><thead><tr><th>Se restó de</th><th class="r">Valor del descuento</th><th class="r">Restado con saldo a favor</th></tr></thead><tbody>'+
+      fvAp.map(a=>'<tr><td>'+esc(DESC_TIPO[a.tipo]?DESC_TIPO[a.tipo].l:"Descuento")+': '+esc(a.concepto||"")+' ('+esc(descFecha(a.fecha))+')</td><td class="r">'+$(a.monto)+'</td><td class="r">'+$(a.valor)+'</td></tr>').join('')+
+      '</tbody><tfoot><tr><td colspan="2" class="r b">Total restado</td><td class="r b">'+$(fv.aplicado_total)+'</td></tr></tfoot></table>'):'')+
+    '<div style="font-weight:bold;text-align:right;margin-top:8px">Saldo a favor sin usar: '+$(fv.disponible)+'</div>'):'';
   const bloques=DESC_ORDEN.map(t=>({t,its:items.filter(x=>x.tipo===t)})).filter(g=>g.its.length).map(g=>
-    '<h2>'+esc(DESC_TIPO[g.t].p)+'</h2><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Sede</th><th class="r">Valor</th><th class="r">Ya descontado</th><th class="r">Saldo</th><th class="r">Se descuenta esta quincena</th></tr></thead><tbody>'+
+    '<h2>'+esc(DESC_TIPO[g.t].p)+'</h2><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Sede</th><th class="r">Valor</th><th class="r">Ya descontado o restado</th><th class="r">Saldo</th><th class="r">Se descuenta esta quincena</th></tr></thead><tbody>'+
     g.its.map(x=>'<tr><td class="nw">'+esc(descFecha(x.fecha))+'</td><td>'+det(x)+'</td><td>'+esc(x.sede||"")+'</td><td class="r">'+$(x.monto)+'</td><td class="r">'+$(x.abonado)+'</td><td class="r">'+$(x.saldo)+'</td><td class="r b red">'+$(x.cuota)+'</td></tr>').join('')+'</tbody></table>').join('');
   const fallos=i.fallos>0?(' Antes hubo '+i.fallos+' intento'+(i.fallos>1?'s':'')+' en que el rostro no pasó la verificación.'):'';
   const sello=i.estado==='aprobado'
@@ -3168,7 +3201,7 @@ function descDocHtml(i){
     '<div class="kpis"><div class="kpi"><div class="l">Se descuenta en esta quincena</div><div class="v red">'+$(i.a_descontar)+'</div></div>'+
     '<div class="kpi"><div class="l">Total pendiente al enviar</div><div class="v">'+$(i.total)+'</div></div>'+
     '<div class="kpi"><div class="l">Queda para después</div><div class="v">'+$(resto)+'</div></div></div>'+
-    bloques+'<div style="font-size:18px;font-weight:bold;text-align:right;margin-top:14px">A DESCONTAR EN ESTA QUINCENA: '+$(i.a_descontar)+'</div>'+
+    bloques+favHtml+'<div style="font-size:18px;font-weight:bold;text-align:right;margin-top:14px">A DESCONTAR EN ESTA QUINCENA: '+$(i.a_descontar)+'</div>'+
     '<div style="break-inside:avoid;page-break-inside:avoid"><h2>Autorización de descuento</h2><div class="aut">'+esc(i.texto)+'</div>'+sello+'</div>'+
     '<button onclick="window.print()" style="margin-top:22px;padding:10px 16px;font-size:14px;cursor:pointer">🖨 Imprimir / guardar PDF</button></body></html>';
 }
@@ -3189,10 +3222,13 @@ function DescuentosCentral({token, quien, showToast, sedes}){
   const [envio,setEnvio]=useState(null);         // ventana de enviar al POS: {q, solo}
   const [falt,setFalt]=useState(null);           // carga automática de faltantes: {estado, turnos, nuevos, total, anulados, error}
   const [cuotas,setCuotas]=useState({});         // {id: cuota digitada}
+  const [favErr,setFavErr]=useState(null);       // no se pudo poner al día el saldo a favor
   const [qMarca,setQMarca]=useState(()=>quincenaDe(fLocalDia(new Date())));
   const sesion=r=>{ if(r&&r.codigo==='SESION'){ setVencida(true); return true; } return false; };
   const cargar=async(conservar)=>{ if(conservar!==true) setData(null); setErr(null);
-    try{ const [r,li]=await Promise.all([db.descuentosCargar(token), db.descuentoInformesLista(token).catch(()=>null)]); if(sesion(r)) return null;
+    try{ // saldo a favor de los cajeros (sobrantes de efectivo del Recaudo): se pone al día y se reparte antes de leer la cuenta
+      try{ const fa=await db.descuentosFavorAplicar(token); if(sesion(fa)) return null; setFavErr(fa&&fa.ok?null:((fa&&fa.error)||"sin respuesta")); }catch(x){ setFavErr(""+(x.message||x)); }
+      const [r,li]=await Promise.all([db.descuentosCargar(token), db.descuentoInformesLista(token).catch(()=>null)]); if(sesion(r)) return null;
       if(!r||!r.ok){ setErr((r&&r.error)||"No se pudo cargar"); return null; } if(li&&li.ok) setInformes(li.informes||[]); setData(r); return r; }
     catch(x){ setErr(""+(x.message||x)); return null; } };
   // Faltantes de inventario: los definitivos que falten se cargan solos; los que dejaron de ser pérdida (se subsanaron) se anulan solos
@@ -3205,7 +3241,7 @@ function DescuentosCentral({token, quien, showToast, sedes}){
       if(lote.length){ const r=await db.descuentoFaltantesAuto(token,lote); if(sesion(r)) return; if(!r||!r.ok) throw new Error((r&&r.error)||"No se pudieron cargar los faltantes"); n=Number(r.n)||0; total=Number(r.total)||0; }
       const reciente=new Date(Date.now()-30*86400000).toISOString();   // solo turnos bien adentro de la ventana: su cálculo ya no depende del borde
       const sinPerdida=c=>{ const t=turnos.find(t=>t.id===c.detalle.chequeo_id); if(!t||t.fin<reciente) return null; return (c.detalle.items||[]).every(it=>!descEsPerdida((t.items||[]).find(i=>descNorm(i.nombre)===descNorm(it.producto)))); };
-      const falts=(d.cuentas||[]).filter(c=>c.tipo==='faltante' && c.detalle && c.detalle.chequeo_id && !(Number(c.abonado)>0));
+      const falts=(d.cuentas||[]).filter(c=>c.tipo==='faltante' && c.detalle && c.detalle.chequeo_id && !(descAbReal(c)>0));
       const anular=falts.filter(c=>c.activo!==false && sinPerdida(c)===true);
       const volver=falts.filter(c=>c.activo===false && String(c.nota_cierre||'').indexOf(descAnuladoAuto)===0 && sinPerdida(c)===false);
       for(const c of anular){ const r=await db.descuentoEstado(token,c.id,false,descAnuladoAuto+" (se subsanó o reapareció)"); if(sesion(r)) return; }
@@ -3231,11 +3267,16 @@ function DescuentosCentral({token, quien, showToast, sedes}){
   const clave=n=>String(n||'').trim().toLowerCase();
   const autDesde=sumaDias(rq.desde,-16);   // una autorización del POS cuenta como vigente si es de esta quincena o de la anterior
   const autVig=c=>!!c.autorizado && (!c.aut_hasta || String(c.aut_hasta).slice(0,10)>=autDesde);
-  const por={}; (data.cuentas||[]).forEach(c=>{ const k=clave(c.empleado); const o=por[k]||(por[k]={k,nombre:String(c.empleado||'').trim(),cuentas:[],saldo:{prestamo:0,descuadre:0,faltante:0,otro:0},total:0,prox:0,sinAut:0,n:0});
-    o.cuentas.push(c); if(descVivo(c)){ const s=descSaldo(c); o.saldo[descTipo(c)]+=s; o.total+=s; o.n++; o.prox+=descCuotaProx(c,rq.hasta); if(!autVig(c)) o.sinAut+=s; } });
+  const por={}; const persona=(k,nombre)=>por[k]||(por[k]={k,nombre,cuentas:[],saldo:{prestamo:0,descuadre:0,faltante:0,otro:0},total:0,prox:0,sinAut:0,n:0,fav:{ent:[],total:0,usado:0,disp:0}});
+  // saldo a favor: entradas (una por ciclo de recaudo con sobrante), lo ya restado de sus descuentos y lo que queda sin usar
+  (data.favor||[]).forEach(f=>{ const o=persona(clave(f.empleado),String(f.empleado||'').trim()); o.fav.ent.push(f); if(f.activo!==false) o.fav.total+=Number(f.valor)||0; });
+  (data.cuentas||[]).forEach(c=>{ const k=clave(c.empleado); const o=persona(k,String(c.empleado||'').trim());
+    o.cuentas.push(c); o.fav.usado+=descFavorDe(c); if(descVivo(c)){ const s=descSaldo(c); o.saldo[descTipo(c)]+=s; o.total+=s; o.n++; o.prox+=descCuotaProx(c,rq.hasta); if(!autVig(c)) o.sinAut+=s; } });
+  Object.values(por).forEach(o=>{ o.fav.disp=Math.max(0,o.fav.total-o.fav.usado); });
   const personas=Object.values(por).sort((a,b)=>b.total-a.total||a.nombre.localeCompare(b.nombre));
+  const favT=personas.reduce((a,p)=>({usado:a.usado+p.fav.usado,disp:a.disp+p.fav.disp}),{usado:0,disp:0});
   const qn=q.trim().toLowerCase();
-  const visibles=personas.filter(p=>(todos||p.total>0) && (!qn||p.nombre.toLowerCase().includes(qn)));
+  const visibles=personas.filter(p=>(todos||p.total>0||p.fav.disp>0) && (!qn||p.nombre.toLowerCase().includes(qn)));
   const T=k=>personas.reduce((a,p)=>a+(k==='total'?p.total:k==='prox'?p.prox:k==='sinAut'?p.sinAut:p.saldo[k]),0);
   const conSaldo=personas.filter(p=>p.total>0).length;
   const quincenas=(()=>{ const out=[]; let d=new Date(hoy+'T12:00:00'); for(let i=0;i<8;i++){ const qq=quincenaDe(isoDia(d)); if(!out.includes(qq)) out.push(qq); d.setDate(d.getDate()-15); } return out; })();
@@ -3254,19 +3295,22 @@ function DescuentosCentral({token, quien, showToast, sedes}){
   const cobSet=new Set((data.cobrados||[]).map(c=>c.chequeo_id+'|'+c.producto_k));
   const fuera=(falt&&falt.turnos)?falt.turnos.reduce((a,t)=>{ (t.perdidos||[]).forEach(i=>{ if(i.perdida>0 && !cobSet.has(t.id+'|'+descNorm(i.nombre))){ a.n++; if(i.estado!=='pendiente') a.v+=(Number(i.valorVenta)||0); } }); return a; },{n:0,v:0}):null;
 
-  const informe=p=>setInf({nombre:p.nombre, html:descInformeHtml(p.nombre,p.cuentas,hoy,data.quien||quien)});
+  const informe=p=>setInf({nombre:p.nombre, html:descInformeHtml(p.nombre,p.cuentas,hoy,data.quien||quien,p.fav)});
   const infImprimir=()=>{ const f=document.getElementById('desc-inf'); if(f&&f.contentWindow){ f.contentWindow.focus(); f.contentWindow.print(); } };
   const infPestana=()=>{ const w=window.open('','_blank'); if(!w){ showToast("El navegador no dejó abrir otra pestaña: imprímelo desde aquí","err"); return; } w.document.write(inf.html); w.document.close(); };
   const verDoc=i=>setInf({nombre:i.empleado+" · "+i.periodo, html:descDocHtml(i)});
   const enviarInf=async(r,nombres)=>{ setBusy(true);
-    try{ const x=await db.descuentoInformesEnviar(token,r.desde,r.hasta,nombres); if(sesion(x)) return;
+    try{ // antes de enviar, el saldo a favor queda al día: el informe sale con lo que de verdad se va a descontar
+      const fa=await db.descuentosFavorAplicar(token); if(sesion(fa)) return;
+      if(!fa||!fa.ok){ showToast("No se pudo poner al día el saldo a favor de los cajeros: no se envió nada. "+((fa&&fa.error)||""),"err"); return; }
+      const x=await db.descuentoInformesEnviar(token,r.desde,r.hasta,nombres); if(sesion(x)) return;
       if(!x||!x.ok){ showToast((x&&x.error)||"No se pudo enviar","err"); return; }
       if(x.enviados>0) showToast("Informe enviado al POS de "+x.enviados+" empleado"+(x.enviados>1?"s":"")+(x.iguales>0?(" · "+x.iguales+" ya lo tenía"+(x.iguales>1?"n":"")):"")+" ✓","ok");
       else showToast(x.iguales>0?"Ya lo tenían con los mismos valores: no se volvió a enviar":"Nadie tiene descuentos para esa quincena","err");
       setEnvio(null); await cargar(true); }
     catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); } };
   const retirarInf=i=>{ if(confirm("¿Retirar el informe enviado a "+i.empleado+"? Deja de aparecerle en el POS.")) accion(()=>db.descuentoInformeCancelar(token,i.id),"Informe retirado"); };
-  const copiar=async p=>{ const t=descResumenTxt(p.nombre,p.cuentas,hoy);
+  const copiar=async p=>{ const t=descResumenTxt(p.nombre,p.cuentas,hoy,p.fav);
     try{ await navigator.clipboard.writeText(t); showToast("Resumen copiado: pégalo en WhatsApp ✓","ok"); }
     catch(e){ const ta=document.createElement('textarea'); ta.value=t; document.body.appendChild(ta); ta.select(); try{ document.execCommand('copy'); showToast("Resumen copiado ✓","ok"); }catch(x){ showToast("No se pudo copiar","err"); } document.body.removeChild(ta); } };
   const marcar=(ids,txt)=>{ if(!ids.length) return; const r=descQRango(qMarca);
@@ -3277,6 +3321,9 @@ function DescuentosCentral({token, quien, showToast, sedes}){
     accion(()=>db.nominaPrestamoAbonar(token,c.id,n,null),"Abono registrado ✓"); };
   const anular=c=>{ const m=prompt("Anular «"+descConcepto(c)+"» de "+fmt(descSaldo(c))+": deja de descontarse y queda la historia. Motivo:"); if(m==null) return;
     if(!m.trim()){ showToast("Escribe el motivo","err"); return; } accion(()=>db.descuentoEstado(token,c.id,false,m.trim()),"Descuento anulado"); };
+  const favAnular=f=>{ const m=prompt("Anular el saldo a favor de "+fmt(f.valor)+" del recaudo del "+descFecha(f.fecha)+": deja de restar, y lo que ya había restado se vuelve a cobrar. Motivo:"); if(m==null) return;
+    if(!m.trim()){ showToast("Escribe el motivo","err"); return; } accion(()=>db.descuentoFavorEstado(token,f.id,false,m.trim()),"Saldo a favor anulado"); };
+  const favReactivar=f=>{ if(confirm("¿Volver a activar este saldo a favor de "+fmt(f.valor)+"? Vuelve a restar de sus faltantes y descuadres.")) accion(()=>db.descuentoFavorEstado(token,f.id,true,null),"Saldo a favor activo otra vez"); };
   const reactivar=c=>{ if(confirm("¿Volver a activar este descuento? Vuelve a contar en el saldo.")) accion(()=>db.descuentoEstado(token,c.id,true,null),"Descuento activo otra vez"); };
   const quitar=c=>{ if(confirm("¿Quitar «"+descConcepto(c)+"» de "+fmt(c.monto)+"? Se borra del todo.")) accion(()=>db.nominaPrestamoBorrar(token,c.id),"Descuento quitado"); };
   const quitarAbono=(c,a)=>{ if(confirm("¿Deshacer este descuento de "+fmt(a.valor)+" ("+descAbonoTxt(a)+")? El saldo vuelve a subir.")) accion(()=>db.descuentoAbonoBorrar(token,a.id),"Abono deshecho"); };
@@ -3298,30 +3345,30 @@ function DescuentosCentral({token, quien, showToast, sedes}){
     if(cu<=0||cu>mo){ showToast("La cuota no puede ser mayor que el valor","err"); return; }
     if(nuevo.tipo==='otro' && !nuevo.concepto.trim()){ showToast("Escribe el concepto","err"); return; }
     if(await accion(()=>db.nominaPrestamoGuardar(token,{empleado:nuevo.empleado,monto:mo,cuota:cu,fecha:nuevo.fecha,concepto:nuevo.concepto,autorizado:!!nuevo.autorizado,tipo:nuevo.tipo}),"Descuento guardado ✓")) setNuevo(null); };
-  const fila=c=>{ const t=descTipo(c), sa=descSaldo(c), vivo=descVivo(c), cuotaTxt=cuotas[c.id]!=null?cuotas[c.id]:String(Math.round(Number(c.cuota)||0));
+  const fila=c=>{ const t=descTipo(c), sa=descSaldo(c), vivo=descVivo(c), fv=descFavorDe(c), cuotaTxt=cuotas[c.id]!=null?cuotas[c.id]:String(Math.round(Number(c.cuota)||0));
     return (
       <div key={c.id} className="card" style={{marginBottom:8,fontSize:13,opacity:vivo?1:0.65}}>
         <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
           <span className="pill pill-token">{DESC_TIPO[t].l}</span><b>{c.concepto||"Sin concepto"}</b>
           <span className="muted">· {descFecha(c.fecha)}{c.sede?(" · "+c.sede):""}</span>
-          {!vivo && <span className="pill pill-off">{c.activo===false&&sa>0?"anulado":"saldado"}</span>}
+          {!vivo && <span className="pill pill-off">{c.activo===false&&sa>0?"anulado":(fv>0&&!(descAbReal(c)>0)?"cubierto con saldo a favor":"saldado")}</span>}
           <button className="btn btn-ghost btn-sm" style={{marginLeft:"auto",fontSize:11,padding:"1px 6px",color:autVig(c)?"var(--green)":"var(--red)"}} disabled={busy} title="Toca para marcarla o quitarla a mano (formato firmado). La que da el trabajador en el POS se marca sola y vale para esa quincena." onClick={()=>autorizar(c)}>{descAutTxt(c)}</button>
         </div>
         {t==='faltante' && <div className="muted" style={{marginTop:4}}>{descItemsTxt(c)}{descTurnoTxt(c)?(" · "+descTurnoTxt(c)):""}{(c.detalle||{}).auto?" · cargado automáticamente":(" · cobrado por "+(c.creado_por||"administración"))}</div>}
-        {t==='descuadre' && c.recaudo && <div className="muted" style={{marginTop:4}}>Asignado en el Recaudo por {c.recaudo.tesorero||c.creado_por||"tesorería"}{c.recaudo.manual?" (manual)":""} · {quincenaLbl(c.recaudo.quincena)}</div>}
+        {t==='descuadre' && c.recaudo && <div className="muted" style={{marginTop:4}}>{c.recaudo.auto?("Cargado automáticamente al cerrar el Recaudo"+(c.recaudo.tesorero?(" (lo cerró "+c.recaudo.tesorero+")"):"")):("Asignado en el Recaudo por "+(c.recaudo.tesorero||c.creado_por||"tesorería")+(c.recaudo.manual?" (manual)":""))} · {quincenaLbl(c.recaudo.quincena)}</div>}
         {c.activo===false && c.nota_cierre && <div className="muted" style={{marginTop:4}}>Anulado: {c.nota_cierre}</div>}
         <div style={{display:"flex",gap:16,flexWrap:"wrap",marginTop:6,alignItems:"center"}}>
-          <span>Valor <b>{fmt(c.monto)}</b></span><span>Descontado <b>{fmt(c.abonado)}</b></span><span>Saldo <b style={{color:vivo?"var(--red)":"inherit"}}>{fmt(sa)}</b></span>
+          <span>Valor <b>{fmt(c.monto)}</b></span>{fv>0 && <span style={{color:"var(--green)"}}>Saldo a favor <b>−{fmt(fv)}</b></span>}<span>Descontado <b>{fmt(descAbReal(c))}</b></span><span>Saldo <b style={{color:vivo?"var(--red)":"inherit"}}>{fmt(sa)}</b></span>
           {vivo && <span style={{display:"flex",gap:6,alignItems:"center"}}>Cuota por quincena
             <input className="input" style={{width:110,margin:0,padding:"4px 6px",textAlign:"right"}} inputMode="numeric" value={cuotaTxt} onChange={e=>setCuotas(p=>({...p,[c.id]:e.target.value.replace(/\D/g,'')}))}/>
             {cuotas[c.id]!=null && Number(cuotas[c.id])!==Math.round(Number(c.cuota)||0) && <button className="btn btn-amber btn-sm" disabled={busy} onClick={()=>guardarCuota(c)}>Guardar</button>}</span>}
         </div>
-        {(c.abonos||[]).length>0 && <div className="muted" style={{fontSize:12,marginTop:6}}>Ya descontado: {(c.abonos||[]).map(a=>(
-          <span key={a.id} style={{marginRight:10,whiteSpace:"nowrap"}}>{fmt(a.valor)} ({descAbonoTxt(a)}){a.origen!=='nomina' && <button className="btn btn-ghost btn-sm" style={{fontSize:11,padding:"0 5px",marginLeft:2}} disabled={busy} title="Deshacer este descuento" onClick={()=>quitarAbono(c,a)}>✕</button>}</span>))}</div>}
+        {(c.abonos||[]).length>0 && <div className="muted" style={{fontSize:12,marginTop:6}}>Ya descontado o restado: {(c.abonos||[]).map(a=>(
+          <span key={a.id} style={{marginRight:10,whiteSpace:"nowrap"}}>{fmt(a.valor)} ({descAbonoTxt(a)}){a.origen!=='nomina' && a.origen!=='favor' && <button className="btn btn-ghost btn-sm" style={{fontSize:11,padding:"0 5px",marginLeft:2}} disabled={busy} title="Deshacer este descuento" onClick={()=>quitarAbono(c,a)}>✕</button>}</span>))}</div>}
         <div style={{display:"flex",gap:6,marginTop:8,flexWrap:"wrap"}}>
           {vivo && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>marcar([c.id],"«"+descConcepto(c)+"» por "+fmt(sa)+".")}>✓ Ya se descontó</button>}
           {vivo && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>abonar(c)}>Abono parcial</button>}
-          {c.activo!==false && sa>0 && ((t==='prestamo'||t==='otro'||(t==='descuadre'&&c.recaudo&&c.recaudo.manual)) && !(Number(c.abonado)>0)
+          {c.activo!==false && sa>0 && ((t==='prestamo'||t==='otro'||(t==='descuadre'&&c.recaudo&&c.recaudo.manual)) && !(descAbReal(c)>0)
             ? <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>quitar(c)}>Quitar</button>
             : <button className="btn btn-ghost btn-sm" disabled={busy} title={t==='faltante'?"Si el faltante tiene explicación, lo mejor es subsanarlo en Inventario → Faltantes: se anula solo aquí":"Deja de descontarse y queda la historia"} onClick={()=>anular(c)}>Anular</button>)}
           {c.activo===false && sa>0 && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>reactivar(c)}>Volver a activar</button>}
@@ -3331,14 +3378,16 @@ function DescuentosCentral({token, quien, showToast, sedes}){
   return (
     <div>
       <div className="card" style={{background:"var(--amber-d)",border:"1px solid rgba(37,99,235,.3)",marginBottom:12}}>
-        <b style={{color:"var(--amber)"}}>💸 Todo lo que se le descuenta a cada empleado, en un solo lugar.</b> <span className="muted">Descuadres de liquidación (los asigna el tesorero en el paso Reparto de cada ciclo), faltantes de inventario definitivos (se cargan solos desde el {descFecha(DESC_FALT_DESDE)}), préstamos, anticipos y otros descuentos. Cada uno tiene su saldo y su cuota por quincena. Cuando la nómina ya se pagó, marca "Ya se descontó"; si la quincena se cierra en Nómina → Liquidación, las cuotas quedan descontadas solas.</span>
+        <b style={{color:"var(--amber)"}}>💸 Todo lo que se le descuenta a cada empleado, en un solo lugar.</b> <span className="muted">Descuadres de liquidación (los asigna el tesorero en el paso Reparto de cada ciclo), faltantes de inventario definitivos (se cargan solos desde el {descFecha(DESC_FALT_DESDE)}), préstamos, anticipos y otros descuentos. Cada uno tiene su saldo y su cuota por quincena. El saldo a favor del cajero (lo que le sobra de efectivo en un ciclo de recaudo) se resta solo de sus faltantes de inventario y descuadres. Cuando la nómina ya se pagó, marca "Ya se descontó"; si la quincena se cierra en Nómina → Liquidación, las cuotas quedan descontadas solas.</span>
       </div>
       <div className="kpis">
         <div className="kpi"><div className="muted" style={{fontSize:12}}>Pendiente por descontar</div><div style={{fontSize:22,fontWeight:800,color:"var(--red)"}}>{fmt(T('total'))}</div><div className="muted" style={{fontSize:12}}>{conSaldo} persona{conSaldo===1?"":"s"}</div></div>
         <div className="kpi"><div className="muted" style={{fontSize:12}}>Se descuenta en esta quincena</div><div style={{fontSize:22,fontWeight:800}}>{fmt(T('prox'))}</div><div className="muted" style={{fontSize:12}}>{descQTxt(rq.desde,rq.hasta)}</div></div>
         <div className="kpi"><div className="muted" style={{fontSize:12}}>Por tipo</div><div style={{fontSize:13,lineHeight:1.5,marginTop:2}}>{DESC_ORDEN.map(t=><div key={t} style={{display:"flex",justifyContent:"space-between",gap:10}}><span className="muted">{DESC_TIPO[t].c}</span><b>{fmt(T(t))}</b></div>)}</div></div>
         <div className="kpi"><div className="muted" style={{fontSize:12}}>Sin autorización firmada</div><div style={{fontSize:22,fontWeight:800,color:T('sinAut')>0?"var(--amber)":"var(--green)"}}>{fmt(T('sinAut'))}</div><div className="muted" style={{fontSize:12}}>hay que tenerla para descontar</div></div>
+        <div className="kpi"><div className="muted" style={{fontSize:12}}>Saldo a favor ya restado</div><div style={{fontSize:22,fontWeight:800,color:"var(--green)"}}>{fmt(favT.usado)}</div><div className="muted" style={{fontSize:12}}>sobrantes de efectivo{favT.disp>0?(" · "+fmt(favT.disp)+" sin usar"):""}</div></div>
       </div>
+      {favErr && <div className="card" style={{marginBottom:12,fontSize:13,color:"var(--red)"}}>⚠ No se pudo poner al día el saldo a favor de los cajeros ({favErr}). Los valores pueden no tener restado lo último: toca Actualizar.</div>}
       <div className="card" style={{marginBottom:12,fontSize:13,display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
         {(!falt||falt.estado==='calculando') && <span>📦 Revisando los faltantes de inventario…</span>}
         {falt&&falt.estado==='error' && <span style={{color:"var(--red)"}}>📦 No se pudieron revisar los faltantes de inventario: {falt.error}</span>}
@@ -3359,14 +3408,15 @@ function DescuentosCentral({token, quien, showToast, sedes}){
       </div>
       <div className="card" style={{padding:0,overflowX:"auto"}}>
         <table className="tbl" style={{fontSize:13}}>
-          <thead><tr><th>Empleado</th>{DESC_ORDEN.map(t=><th key={t} className="num">{DESC_TIPO[t].c}</th>)}<th className="num">Total pendiente</th><th className="num">Esta quincena</th><th>Informe en el POS</th><th></th></tr></thead>
+          <thead><tr><th>Empleado</th>{DESC_ORDEN.map(t=><th key={t} className="num">{DESC_TIPO[t].c}</th>)}<th className="num" title="Sobrantes de efectivo del Recaudo que ya se restaron de sus faltantes y descuadres">Saldo a favor</th><th className="num">Total pendiente</th><th className="num">Esta quincena</th><th>Informe en el POS</th><th></th></tr></thead>
           <tbody>
-            {visibles.length===0 && <tr><td colSpan={9} className="muted" style={{textAlign:"center",padding:18}}>{personas.length?"Nadie con descuentos pendientes en este filtro.":"Todavía no hay descuentos registrados."}</td></tr>}
+            {visibles.length===0 && <tr><td colSpan={10} className="muted" style={{textAlign:"center",padding:18}}>{personas.length?"Nadie con descuentos pendientes en este filtro.":"Todavía no hay descuentos registrados."}</td></tr>}
             {visibles.map(p=>(
               <tr key={p.k}>
                 <td style={{minWidth:200}}><button className="btn btn-ghost btn-sm" style={{fontWeight:700,padding:"2px 8px",textAlign:"left",whiteSpace:"normal",lineHeight:1.25}} onClick={()=>{ setEmp(p.k); setHistoria(false); }}>{p.nombre}</button>
                   {p.sinAut>0 && <span title={"Tiene "+fmt(p.sinAut)+" sin autorización de descuento firmada"} style={{marginLeft:4,cursor:"help"}}>⚠</span>}</td>
                 {DESC_ORDEN.map(t=><td key={t} className="num">{p.saldo[t]>0?fmt(p.saldo[t]):<span className="muted">—</span>}</td>)}
+                <td className="num" style={{whiteSpace:"nowrap"}}>{p.fav.total>0?<span style={{color:"var(--green)"}} title={"Le sobraron "+fmt(p.fav.total)+" de efectivo en el Recaudo: "+fmt(p.fav.usado)+" ya se restaron de sus faltantes y descuadres"+(p.fav.disp>0?(" y "+fmt(p.fav.disp)+" quedan sin usar"):"")}>−{fmt(p.fav.usado)}{p.fav.disp>0 && <div className="muted" style={{fontSize:11}}>{fmt(p.fav.disp)} sin usar</div>}</span>:<span className="muted">—</span>}</td>
                 <td className="num" style={{fontWeight:800,color:p.total>0?"var(--red)":"inherit"}}>{fmt(p.total)}</td>
                 <td className="num">{fmt(p.prox)}</td>
                 <td style={{whiteSpace:"nowrap",fontSize:12}}>{(()=>{ const i=infDe[p.k]; if(!i) return <span className="muted">{p.prox>0?"sin enviar":"—"}</span>; const e=descInfEstado(i), cv=infCambio(p,i);
@@ -3374,11 +3424,11 @@ function DescuentosCentral({token, quien, showToast, sedes}){
                     {cv!==0 && <span title="La cuenta cambió después de enviarlo: vuelve a enviar el informe" style={{marginLeft:4,cursor:"help",color:"var(--amber)"}}>⚠ cambió</span>}</span>; })()}</td>
                 <td style={{whiteSpace:"nowrap",textAlign:"right"}}><button className="btn btn-ghost btn-sm" onClick={()=>{ setEmp(p.k); setHistoria(false); }}>Ver</button> <button className="btn btn-ghost btn-sm" title="Estado de cuenta para imprimir, firmar o guardar en PDF" onClick={()=>informe(p)}>📄 Informe</button></td>
               </tr>))}
-            {visibles.length>0 && <tr style={{background:"var(--sf2)",fontWeight:800}}><td>Total</td>{DESC_ORDEN.map(t=><td key={t} className="num">{fmt(visibles.reduce((a,p)=>a+p.saldo[t],0))}</td>)}<td className="num">{fmt(visibles.reduce((a,p)=>a+p.total,0))}</td><td className="num">{fmt(visibles.reduce((a,p)=>a+p.prox,0))}</td><td></td><td></td></tr>}
+            {visibles.length>0 && <tr style={{background:"var(--sf2)",fontWeight:800}}><td>Total</td>{DESC_ORDEN.map(t=><td key={t} className="num">{fmt(visibles.reduce((a,p)=>a+p.saldo[t],0))}</td>)}<td className="num" style={{color:"var(--green)"}}>−{fmt(visibles.reduce((a,p)=>a+p.fav.usado,0))}</td><td className="num">{fmt(visibles.reduce((a,p)=>a+p.total,0))}</td><td className="num">{fmt(visibles.reduce((a,p)=>a+p.prox,0))}</td><td></td><td></td></tr>}
           </tbody>
         </table>
       </div>
-      <div className="muted" style={{fontSize:12,marginTop:10}}>"Esta quincena" es la suma de las cuotas, sin pasar del saldo de cada descuento. La Nómina solo descuenta lo que tenga autorización del trabajador (la del POS vale para esa quincena y por ese valor; la marcada a mano, hasta saldar), y el descuento no puede dejar lo devengado por debajo del salario mínimo: si pasa, baja la cuota y el resto queda para la quincena siguiente. Si un faltante de inventario tiene explicación, subsánalo en Inventario → Faltantes y aquí se anula solo.</div>
+      <div className="muted" style={{fontSize:12,marginTop:10}}>"Esta quincena" es la suma de las cuotas, sin pasar del saldo de cada descuento. "Saldo a favor" es lo que al cajero le sobró de efectivo en los ciclos de recaudo (después de tapar sus propios faltantes de efectivo del ciclo): ya está restado de sus faltantes de inventario y descuadres, y lo que no se use queda guardado para después. La Nómina solo descuenta lo que tenga autorización del trabajador (la del POS vale para esa quincena y por ese valor; la marcada a mano, hasta saldar), y el descuento no puede dejar lo devengado por debajo del salario mínimo: si pasa, baja la cuota y el resto queda para la quincena siguiente. Si un faltante de inventario tiene explicación, subsánalo en Inventario → Faltantes y aquí se anula solo.</div>
 
       {/* ---- detalle de una persona ---- */}
       {P && (()=>{ const corte=sumaDias(hoy,-90);
@@ -3391,6 +3441,7 @@ function DescuentosCentral({token, quien, showToast, sedes}){
             <div className="modal-t">💸 Descuentos · {P.nombre}</div>
             <div style={{display:"flex",gap:16,flexWrap:"wrap",fontSize:13,marginTop:-4,marginBottom:10}}>
               <span>Pendiente <b style={{color:"var(--red)"}}>{fmt(P.total)}</b></span><span>Se descuenta en esta quincena <b>{fmt(P.prox)}</b></span><span>Queda para después <b>{fmt(P.total-P.prox)}</b></span>
+              {P.fav.total>0 && <span style={{color:"var(--green)"}}>Saldo a favor ya restado <b>{fmt(P.fav.usado)}</b>{P.fav.disp>0?(" · sin usar "+fmt(P.fav.disp)):""}</span>}
             </div>
             <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:12,alignItems:"center"}}>
               <button className="btn btn-amber btn-sm" onClick={()=>informe(P)}>📄 Informe para el empleado</button>
@@ -3411,6 +3462,19 @@ function DescuentosCentral({token, quien, showToast, sedes}){
                 {i && i.estado==='objetado' && <div style={{marginTop:6,color:"var(--red)"}}><b>No está de acuerdo ({descFechaHora(i.respondido_en)}):</b> {i.objecion}</div>}
                 {cv!==0 && <div style={{marginTop:6,color:"var(--amber)"}}>⚠ La cuenta cambió después de enviarlo ({cv>0?"+":"−"}{fmt(Math.abs(cv))} en esa quincena). Vuelve a enviarlo para que autorice lo que cambió.</div>}
               </div>; })()}
+            {P.fav.ent.length>0 && <div className="card" style={{marginBottom:12,fontSize:13}}>
+              <div>💚 <b style={{color:"var(--green)"}}>Saldo a favor por sobrantes de efectivo: {fmt(P.fav.total)}</b> · ya restado de sus faltantes y descuadres <b>{fmt(P.fav.usado)}</b> · sin usar <b>{fmt(P.fav.disp)}</b></div>
+              <div className="muted" style={{fontSize:12,margin:"4px 0 6px"}}>Es lo que le sobró de efectivo en cada ciclo de recaudo, después de tapar sus propios faltantes de efectivo de ese ciclo. Se resta solo: primero de los faltantes de inventario y después de los descuadres, del más viejo al más nuevo. No toca préstamos ni otros descuentos. Lo que no se use queda guardado; nunca se paga en dinero.</div>
+              <table className="tbl" style={{fontSize:12}}><tbody>{P.fav.ent.map(f=>(
+                <tr key={f.id} style={{opacity:f.activo===false?0.55:1}}>
+                  <td style={{whiteSpace:"nowrap"}}>Recaudo del {descFecha(f.fecha)}{f.sede?(" · "+f.sede):""}</td>
+                  <td className="muted">{(Array.isArray(f.detalle)?f.detalle:[]).map(d=>(d.recibo||"")+" "+(Number(d.descuadre)>0?"+":"−")+fmt(Math.abs(Number(d.descuadre)||0))).join(" · ")}{f.activo===false&&f.nota?(" — Anulado: "+f.nota):""}</td>
+                  <td className="num" style={{fontWeight:700,whiteSpace:"nowrap",color:f.activo===false?"inherit":"var(--green)",textDecoration:f.activo===false?"line-through":"none"}}>{fmt(f.valor)}</td>
+                  <td style={{textAlign:"right",whiteSpace:"nowrap"}}>{f.activo===false
+                    ? <button className="btn btn-ghost btn-sm" style={{fontSize:11}} disabled={busy} onClick={()=>favReactivar(f)}>Volver a activar</button>
+                    : <button className="btn btn-ghost btn-sm" style={{fontSize:11}} disabled={busy} title="Si ese sobrante no era del cajero (por ejemplo, plata de la base o de otro turno)" onClick={()=>favAnular(f)}>Anular</button>}</td>
+                </tr>))}</tbody></table>
+            </div>}
             {vivos.length>0 && <div className="card" style={{marginBottom:12,fontSize:13,display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
               <span>Cuando la nómina ya se haya pagado, marca lo descontado en la</span>
               <select className="select" style={{margin:0,maxWidth:230}} value={qMarca} onChange={e=>setQMarca(e.target.value)}>{quincenas.map(x=><option key={x} value={x}>{quincenaLbl(x)}</option>)}</select>
@@ -3541,7 +3605,8 @@ function Nomina({showToast, quien, token0}){
   const cargar=async(conservar)=>{   // conservar=true: refresca novedades y préstamos sin borrar lo digitado
     conservar=conservar===true;
     if(!token) return; if(!conservar) setData(null); setErr(null);
-    try{ const r=await db.nominaCargar(token,desde,hasta);
+    try{ try{ await db.descuentosFavorAplicar(token); }catch(x){}   // saldo a favor de los cajeros al día antes de liquidar
+      const r=await db.nominaCargar(token,desde,hasta);
       if(sesion(r)) return; if(!r||!r.ok){ setErr((r&&r.error)||"No se pudo cargar"); return; }
       if(!conservar){
         const e={}; (r.liquidaciones||[]).forEach(l=>{ const cu={}; (((l.detalle||{}).prestamos)||[]).forEach(p=>{ if(p.manual) cu[p.id]=String(p.cuota); });
@@ -3967,7 +4032,7 @@ function Nomina({showToast, quien, token0}){
                   {q.manual && <button className="btn btn-ghost btn-sm" style={{fontSize:11}} onClick={()=>setCuota(presEmp,p.id,'')}>volver a la cuota</button>}
                   <span className="muted">queda en {fmt(sa-q.v)}{isFinite(q.tope)?(" · autorizó hasta "+fmt(q.tope)):""}</span>
                 </div>}
-                {(p.abonos||[]).length>0 && <div className="muted" style={{fontSize:12,marginTop:6}}>Abonos: {(p.abonos||[]).map(a=>fmt(a.valor)+(a.origen==='nomina'?(" (quincena del "+nomFechaCorta(a.desde)+")"):a.origen==='recaudo'?" (marcado en Recaudo)":" (aparte)")).join(" · ")}</div>}
+                {(p.abonos||[]).length>0 && <div className="muted" style={{fontSize:12,marginTop:6}}>Abonos: {(p.abonos||[]).map(a=>fmt(a.valor)+(a.origen==='nomina'?(" (quincena del "+nomFechaCorta(a.desde)+")"):a.origen==='recaudo'?" (marcado en Recaudo)":a.origen==='favor'?" (saldo a favor por sobrantes)":" (aparte)")).join(" · ")}</div>}
                 {!cerrada && <div style={{display:"flex",gap:6,marginTop:8}}>
                   {vivo && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>abonarPres(p)}>Abono aparte</button>}
                   {p.activo!==false && descTipo(p)!=='descuadre' && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>quitarPres(p)}>{(Number(p.abonado)||0)>0?"Cerrar":"Quitar"}</button>}
@@ -12271,7 +12336,11 @@ function AbonosQR({showToast, quien, rol}){
       else showToast((r&&r.error)||"No se pudo asignar","err"); }
     catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); } };
   const confirmarLiberar=async()=>{ setBusy(true);
-    try{ await db.liberarAbono(conf.a.id,quien); setConf(null); await cargar(); showToast("Abono liberado: vuelve a la lista del POS ✓","ok"); }
+    try{ const r=await db.liberarAbono(conf.a.id,quien); setConf(null); await cargar();
+      // 2026-12-14: si el cajero ya lo había contado en su liquidación, el servidor lo descuenta del QR verificado de ese recibo
+      if(r&&r.liquidacion) showToast("Abono liberado. Se descontó del QR verificado del recibo "+(r.recibo||"")+" de "+(r.operador||"")+": le quedan "+fmt(r.qr_sin_verificar)+" sin verificar","ok");
+      else if(r&&r.aviso) showToast("Abono liberado. OJO: "+r.aviso,"err");
+      else showToast("Abono liberado: vuelve a la lista del POS ✓","ok"); }
     catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); } };
 
   return (
@@ -12400,7 +12469,7 @@ function AbonosQR({showToast, quien, rol}){
         <div className="modal-bg" onClick={()=>!busy&&setConf(null)}>
           <div className="modal" style={{maxWidth:420}} onClick={e=>e.stopPropagation()}>
             <div className="modal-t">Liberar abono de {fmt(conf.a.valor)}</div>
-            <div className="muted" style={{fontSize:13,lineHeight:1.5}}>Lo tiene <b style={{color:"var(--t)"}}>{conf.a.reclamado_por}</b> en {conf.a.reclamado_sede}. Al liberarlo vuelve a la lista del POS para que lo reclame el cajero correcto. Queda anotado quién lo tenía.</div>
+            <div className="muted" style={{fontSize:13,lineHeight:1.5}}>Lo tiene <b style={{color:"var(--t)"}}>{conf.a.reclamado_por}</b> en {conf.a.reclamado_sede}. Al liberarlo vuelve a la lista del POS para que lo reclame el cajero correcto. Queda anotado quién lo tenía. Si {conf.a.reclamado_por} ya hizo su liquidación con este pago, se le descuenta del QR verificado de ese recibo y le queda como QR sin verificar.</div>
             <div className="modal-actions">
               <button className="btn btn-ghost" disabled={busy} onClick={()=>setConf(null)}>Cancelar</button>
               <button className="btn btn-amber" disabled={busy} onClick={confirmarLiberar}>{busy?"Liberando…":"Liberar"}</button>
@@ -12554,6 +12623,35 @@ function Recaudo({showToast, quien, rol, descTok}){
   const faltanteMaqTokens=sumTokenDia-tokensFis;                      // contadores de máquina vs físico contado
   const opsNegativos=controlTokens.filter(c=>c.saldoEsperado!=null && c.saldoEsperado<0);
   const tokensPerdidos=Math.max(0,faltanteMaqTokens);                 // guardado en el ciclo
+  // Descuentos de quincena del ciclo (2026-12-13): la diferencia de plata de cada cajero se carga SOLA
+  // (faltante neto -> descuento automático; sobrante neto -> saldo a favor, lo calcula el servidor).
+  // El tesorero solo escribe lo que el sistema no ve: tokens perdidos (viene el sugerido) y faltante de base.
+  const descCierre=(()=>{ const m=new Map();
+    liqs.forEach(l=>{ const n=String(l.operador||'').trim(); if(!n) return; const k=n.toLowerCase();
+      if(!m.has(k)) m.set(k,{nombre:n,descEf:0,recibos:[],qrDif:0,qrRecibos:[]});
+      const f=m.get(k); const d=descuadreDe(l); f.descEf+=d; if(d!==0) f.recibos.push({recibo:l.num_recibo||null,descuadre:d});
+      // QR registrado sin pago verificado que lo respalde (2026-12-14). Se suma por cajero en el ciclo, igual que la plata:
+      // lo verificado de más en un recibo (pago que llegó tarde) tapa lo sin verificar de otro. Recibos sin dato de verificación no cuentan.
+      if(l.qr_verificado!=null){ const q=Number(l.qr)||0, v=Number(l.qr_verificado)||0; f.qrDif+=q-v; if(q!==v) f.qrRecibos.push({recibo:l.num_recibo||null,qr:q,verificado:v}); } });
+    return [...m.values()].map(f=>{ const rect=opsRect.find(c=>String(c.nombre||'').trim().toLowerCase()===f.nombre.toLowerCase());
+      const tokFalt=(rect&&rect.diferencia<0)?-rect.diferencia:0; const tokSug=tokFalt*VALOR_TOKEN;
+      const d=(reparto.descuentos||{})[f.nombre]||{};
+      const tokens=d.tokens!=null?d.tokens:(tokSug>0?String(tokSug):""); const base=d.base!=null?d.base:"";
+      const efectivo=Math.max(0,-f.descEf); const qrSin=Math.max(0,f.qrDif); const tk=Math.max(0,Number(tokens)||0); const bs=Math.max(0,Number(base)||0);
+      return {...f,tokFalt,tokSug,efectivo,qrSin,tokens,base,tk,bs,nota:d.nota||"",total:efectivo+qrSin+tk+bs}; }); })();
+  const descCierreFilas=()=>{ const out=[]; const dif=x=>(x>0?"+":"−")+fmt(Math.abs(x));
+    descCierre.forEach(f=>{ const nota=(f.nota||"").trim();
+      if(f.efectivo>0) out.push({operador:f.nombre, concepto:'efectivo', valor:f.efectivo,
+        motivo:"Faltante de efectivo en el recaudo"+(f.recibos.length?(": "+f.recibos.map(r=>(r.recibo||"recibo")+" "+dif(r.descuadre)).join(" · ")):""),
+        detalle:{auto:true, neto:f.descEf, recibos:f.recibos}});
+      if(f.qrSin>0) out.push({operador:f.nombre, concepto:'qr', valor:f.qrSin,
+        motivo:"QR registrado sin pago verificado en el recaudo: "+f.qrRecibos.map(r=>(r.recibo||"recibo")+" "+(r.qr>r.verificado?("sin verificar "+fmt(r.qr-r.verificado)):("verificado de más "+fmt(r.verificado-r.qr)))).join(" · "),
+        detalle:{auto:true, neto:f.qrDif, recibos:f.qrRecibos}});
+      if(f.tk>0) out.push({operador:f.nombre, concepto:'tokens', valor:f.tk,
+        motivo:(f.tokFalt>0?("Tokens perdidos: "+f.tokFalt+" × "+fmt(VALOR_TOKEN)+(f.tk!==f.tokSug?(" (se cobran "+fmt(f.tk)+")"):"")):"Tokens perdidos")+(nota?(" · "+nota):""),
+        detalle:{perdidos:f.tokFalt, valor_token:VALOR_TOKEN, sugerido:f.tokSug}});
+      if(f.bs>0) out.push({operador:f.nombre, concepto:'base', valor:f.bs, motivo:"Faltante de base"+(nota?(" · "+nota):""), detalle:{}}); });
+    return out; };
 
   const cerrar=async()=>{
     setBusy(true);
@@ -12580,7 +12678,9 @@ function Recaudo({showToast, quien, rol, descTok}){
         totalSaldoReal:totSaldoReal, baseSedeContada, difBaseSede, perdidosOps, sobrantesOps,
         rectificados:opsRect.map(c=>({nombre:c.nombre, esperado:c.saldoEsperado, contado:c.contado, diferencia:c.diferencia})),
         // descuentos de quincena por descuadre (nómina); también van a recaudo_descuentos
-        descuentos:Object.entries(reparto.descuentos||{}).filter(([n,d])=>Number(d.valor)>0).map(([n,d])=>({operador:n, valor:Number(d.valor)||0, motivo:(d.motivo||'').trim()||null})) };
+        descuentos:descCierreFilas(), descuentosAuto:true,
+        // lo que vio el tesorero al cerrar (para saber después si cobró distinto de lo contado)
+        descuentosCierre:descCierre.map(f=>({nombre:f.nombre, neto:f.descEf, qrSinVerificar:f.qrSin, tokensPerdidos:f.tokFalt, tokensSugerido:f.tokSug, tokens:f.tk, base:f.bs, nota:(f.nota||"").trim()||null})) };
       const ciclo={ sede, tesorero, fecha:fLocalDia(new Date()),
         total_recaudo:totalRecaudo, a_consignar:aConsignar, total_descuadre:totalDescuadre,
         total_gastos:totalGastos, tokens_perdidos:tokensPerdidos, tokens_fisicos:tokensFis,
@@ -12599,7 +12699,7 @@ function Recaudo({showToast, quien, rol, descTok}){
         token_dia:Number(m.token_dia)||0, mone_dia:Number(m.mone_dia)||0 }));
       const cicloId=await db.cerrarCiclo({ ciclo, liquidaciones, maquinas:maqs, gastos:gastos.filter(g=>g.concepto||g.monto), reparto:repObj });
       if(repObj.descuentos.length){
-        try{ await db.guardarDescuentos(repObj.descuentos.map(d=>({ciclo_id:cicloId||null, sede, operador:d.operador, valor:d.valor, motivo:d.motivo, fecha:ciclo.fecha, quincena:quincenaDe(ciclo.fecha), tesorero}))); }
+        try{ await db.guardarDescuentos(repObj.descuentos.map(d=>({ciclo_id:cicloId||null, sede, operador:d.operador, valor:d.valor, motivo:d.motivo, fecha:ciclo.fecha, quincena:quincenaDe(ciclo.fecha), tesorero, concepto:d.concepto, detalle:d.detalle}))); }
         catch(e){ showToast("Ciclo cerrado, pero no se guardaron los descuentos para nómina: "+(e.message||e),"err"); }
       }
       showToast("Ciclo cerrado y guardado ✓","ok");
@@ -13071,36 +13171,35 @@ function Recaudo({showToast, quien, rol, descTok}){
           </div>
 
           {liqs.length>0 && (()=>{
-            // Descuentos de quincena: por operador, lo que faltó en efectivo y en tokens en este ciclo
-            const ops=[...new Set(liqs.map(l=>String(l.operador||'').trim()).filter(Boolean))];
-            const filas=ops.map(nombre=>{ const mias=liqs.filter(l=>String(l.operador||'').trim()===nombre);
-              const descEf=mias.reduce((a,l)=>a+descuadreDe(l),0);                       // negativo = faltó efectivo
-              const rect=opsRect.find(c=>c.nombre===nombre); const tokFalt=(rect&&rect.diferencia<0)?-rect.diferencia:0;
-              const sugerido=Math.max(0,-descEf)+tokFalt*VALOR_TOKEN;
-              const d=(reparto.descuentos||{})[nombre]||{};
-              return {nombre,descEf,tokFalt,sugerido,valor:d.valor!=null?d.valor:"",motivo:d.motivo||""}; });
+            // Descuentos de quincena (2026-12-13): la plata se carga sola; aquí solo se escriben tokens y base
             const setD=(nombre,patch)=>setReparto(r=>({...r,descuentos:{...(r.descuentos||{}),[nombre]:{...((r.descuentos||{})[nombre]||{}),...patch}}}));
-            const total=filas.reduce((a,f)=>a+(Number(f.valor)||0),0);
+            const total=descCierre.reduce((a,f)=>a+f.total,0); const totEf=descCierre.reduce((a,f)=>a+f.efectivo+f.qrSin,0);
+            const totFav=descCierre.reduce((a,f)=>a+Math.max(0,f.descEf),0);
             return (
           <div className="card">
-            <div className="card-t">💸 Descuentos de quincena por descuadre</div>
-            <div className="muted" style={{fontSize:12,marginBottom:8}}>Lo que se le descuenta a cada operador en la nómina de la quincena. El sistema sugiere el faltante de efectivo más los tokens perdidos (a {fmt(VALOR_TOKEN)}); tú decides el valor. No cambia el recaudo: solo queda guardado para nómina y en el historial.</div>
+            <div className="card-t">💸 Descuentos de quincena</div>
+            <div className="muted" style={{fontSize:12,marginBottom:8}}>La <b>diferencia de plata</b> ya no se escribe: el sistema suma todas las liquidaciones del cajero en este ciclo. Si le faltó, se le carga sola a su cuenta de descuentos; si le sobró, queda como saldo a favor suyo. También se carga solo el <b>QR sin verificar</b>: lo que registró como pago por QR y no tiene un abono verificado que lo respalde. Tú solo escribes lo que el sistema no puede ver: los <b>tokens perdidos</b> (ya viene el sugerido, a {fmt(VALOR_TOKEN)} cada uno; cámbialo si hace falta) y el <b>faltante de base</b>. No rebajes nada por sobrantes: eso lo resta el sistema. Si hay que perdonar un faltante de plata o un QR sin verificar, lo anula un administrador en Recaudo → Descuentos, con el motivo.</div>
             <div style={{overflowX:"auto"}}>
               <table className="tbl">
-                <thead><tr><th>Operador</th><th className="num">Descuadre efectivo</th><th className="num">Tokens perdidos</th><th className="num">Sugerido</th><th className="num">A descontar</th><th>Motivo</th></tr></thead>
-                <tbody>{filas.map(f=>(
+                <thead><tr><th>Operador</th><th className="num">Se carga solo</th><th className="num">Cobro por tokens</th><th className="num">Cobro por base</th><th>Nota</th><th className="num">Total a descontar</th></tr></thead>
+                <tbody>{descCierre.map(f=>(
                   <tr key={f.nombre}>
                     <td className="row-name">{f.nombre}</td>
-                    <td className="num" style={{color:f.descEf<0?"var(--red)":f.descEf>0?"var(--amber)":"var(--green)"}}>{f.descEf===0?"✓ 0":fmt(f.descEf)}</td>
-                    <td className="num" style={{color:f.tokFalt>0?"var(--red)":"var(--td)"}}>{f.tokFalt>0?(f.tokFalt+" (≈ "+fmt(f.tokFalt*VALOR_TOKEN)+")"):"—"}</td>
-                    <td className="num">{f.sugerido>0?<button className="btn btn-ghost btn-sm" title="Usar el sugerido" onClick={()=>setD(f.nombre,{valor:String(f.sugerido)})}>{fmt(f.sugerido)} ↵</button>:<span className="muted">—</span>}</td>
-                    <td className="num"><input className="input" style={{margin:0,width:120,textAlign:"right"}} type="number" placeholder="0" value={f.valor} onChange={e=>setD(f.nombre,{valor:e.target.value})}/></td>
-                    <td><input className="input" style={{margin:0,minWidth:180}} placeholder={f.tokFalt>0&&f.descEf<0?"Faltante de efectivo y tokens":f.tokFalt>0?"Tokens perdidos":f.descEf<0?"Faltante de efectivo":"Motivo"} value={f.motivo} onChange={e=>setD(f.nombre,{motivo:e.target.value})}/></td>
+                    <td className="num" style={{fontWeight:700,color:f.descEf<0?"var(--red)":"var(--green)"}}>{f.descEf===0?"✓ 0":((f.descEf>0?"+":"−")+fmt(Math.abs(f.descEf)))}
+                      <div className="muted" style={{fontSize:11,fontWeight:400}}>{f.descEf<0?"faltó plata: se le descuenta":f.descEf>0?"sobró plata: queda a su favor":"la plata cuadra"}</div>
+                      {f.qrSin>0 && <div style={{color:"var(--red)",marginTop:4}}>−{fmt(f.qrSin)}<div className="muted" style={{fontSize:11,fontWeight:400}}>QR sin verificar: se le descuenta</div></div>}</td>
+                    <td className="num"><input className="input" style={{margin:0,width:96,textAlign:"right"}} type="number" min="0" placeholder="0" value={f.tokens} onChange={e=>setD(f.nombre,{tokens:e.target.value})}/>
+                      {f.tokFalt>0 && <div style={{fontSize:11,color:"var(--red)"}}>{f.tokFalt} perdido{f.tokFalt===1?"":"s"} (≈ {fmt(f.tokSug)})</div>}
+                      {f.tokSug>0 && f.tk!==f.tokSug && <div><button className="btn btn-ghost btn-sm" style={{marginTop:4}} title="Volver al sugerido" onClick={()=>setD(f.nombre,{tokens:String(f.tokSug)})}>sugerido {fmt(f.tokSug)} ↵</button></div>}</td>
+                    <td className="num"><input className="input" style={{margin:0,width:96,textAlign:"right"}} type="number" min="0" placeholder="0" value={f.base} onChange={e=>setD(f.nombre,{base:e.target.value})}/></td>
+                    <td><input className="input" style={{margin:0,minWidth:120}} placeholder="Nota (opcional)" value={f.nota} onChange={e=>setD(f.nombre,{nota:e.target.value})}/></td>
+                    <td className="num" style={{fontWeight:800,color:f.total>0?"var(--red)":"var(--td)"}}>{f.total>0?fmt(f.total):"—"}</td>
                   </tr>))}</tbody>
               </table>
             </div>
-            <div className="card" style={{marginTop:10,display:"flex",justifyContent:"space-between",fontWeight:700}}>
-              <span>Total a descontar en la {quincenaLbl(quincenaDe(fLocalDia(new Date())))}</span><span style={{color:total>0?"var(--red)":"var(--green)"}}>{fmt(total)}</span>
+            <div className="card" style={{marginTop:10}}>
+              <div style={{display:"flex",justifyContent:"space-between",fontWeight:700}}><span>Total a descontar en la {quincenaLbl(quincenaDe(fLocalDia(new Date())))}</span><span style={{color:total>0?"var(--red)":"var(--green)"}}>{fmt(total)}</span></div>
+              <div className="muted" style={{fontSize:12,marginTop:4}}>Faltantes de plata y QR sin verificar que se cargan solos: <b>{fmt(totEf)}</b> · tokens y base que escribiste: <b>{fmt(total-totEf)}</b>{totFav>0?<span> · sobrantes que quedan a favor de los cajeros: <b style={{color:"var(--green)"}}>{fmt(totFav)}</b></span>:null}</div>
             </div>
           </div>); })()}
 

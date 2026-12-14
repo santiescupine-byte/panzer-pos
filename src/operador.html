@@ -3087,6 +3087,8 @@ function InformeDescSheet({data, sede, operador, onClose}){
   const items=inf.datos||[];
   const grupos=['prestamo','descuadre','faltante','otro'].map(t=>({t,its:items.filter(i=>i.tipo===t)})).filter(g=>g.its.length);
   const resto=Math.max(0,(Number(inf.total)||0)-(Number(inf.a_descontar)||0));
+  // saldo a favor por sobrantes de efectivo (foto que viene con el informe): lo que ya se le restó y lo que le queda guardado
+  const fav=inf.favor||null, favAp=(fav&&fav.aplicado)||[], favUsado=fav?(Number(fav.aplicado_total)||0):0, favDisp=fav?(Number(fav.disponible)||0):0;
   // La misma verificación de la llegada: de frente → giro de cabeza al azar (prueba de vida) → de frente otra vez
   const intentoRostro=async(registrados)=>{
     setGuia("Mira a la cámara"); setReto(null);
@@ -3172,6 +3174,7 @@ function InformeDescSheet({data, sede, operador, onClose}){
           <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:6}}>
             <div style={caja}><div className="header-sub">Se descuenta en esta quincena</div><div style={{fontSize:24,fontWeight:900,color:"var(--red)"}}>{fmt(inf.a_descontar)}</div></div>
             {resto>0 && <div style={caja}><div className="header-sub">Queda para las siguientes</div><div style={{fontSize:24,fontWeight:900}}>{fmt(resto)}</div></div>}
+            {favUsado>0 && <div style={caja}><div className="header-sub">Ya se restó de tu saldo a favor</div><div style={{fontSize:24,fontWeight:900,color:"var(--green)"}}>{fmt(favUsado)}</div></div>}
           </div>
           {grupos.map(g=>(<div key={g.t}>
             <div style={{fontWeight:800,fontSize:13,margin:"12px 0 6px",color:"var(--tb)"}}>{INF_TIPO[g.t]}</div>
@@ -3179,10 +3182,19 @@ function InformeDescSheet({data, sede, operador, onClose}){
               <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"flex-start"}}><b style={{fontSize:14}}>{i.concepto||INF_TIPO[i.tipo]}</b><b style={{whiteSpace:"nowrap",fontSize:15}}>{fmt(i.cuota)}</b></div>
               <div className="header-sub" style={{fontSize:12,marginTop:2}}>{infFecha(i.fecha)}{i.sede?(" · "+i.sede):""}{i.asignado_por?(" · lo asignó "+i.asignado_por):""}</div>
               {i.tipo==='faltante' && (((i.detalle||{}).items)||[]).map((p,k)=><div key={k} className="header-sub" style={{fontSize:12}}>{p.unidades} × {p.producto} — {fmt(p.valor)}</div>)}
-              {Number(i.abonado)>0 && <div className="header-sub" style={{fontSize:12}}>Valor {fmt(i.monto)} · ya se te descontaron {fmt(i.abonado)}</div>}
+              {Number(i.abonado)>0 && <div className="header-sub" style={{fontSize:12}}>Valor {fmt(i.monto)}{Number(i.favor)>0?(" · se restaron "+fmt(i.favor)+" de tu saldo a favor"):""}{(Number(i.abonado)-(Number(i.favor)||0))>0?(" · ya se te descontaron "+fmt(Number(i.abonado)-(Number(i.favor)||0))):""}</div>}
               {Number(i.saldo)>Number(i.cuota) && <div className="header-sub" style={{fontSize:12}}>Debes {fmt(i.saldo)}; en esta quincena solo se descuentan {fmt(i.cuota)}.</div>}
             </div>))}
           </div>))}
+          {(favUsado>0||favDisp>0) && (<div>
+            <div style={{fontWeight:800,fontSize:13,margin:"12px 0 6px",color:"var(--green)"}}>💚 Tu saldo a favor por sobrantes de efectivo</div>
+            <div style={{padding:"9px 11px",border:"1px solid var(--green)",borderRadius:10,marginBottom:6}}>
+              <div className="header-sub" style={{fontSize:12,marginBottom:4}}>Cuando en tus liquidaciones del recaudo sobra efectivo, ese valor queda a tu favor y se resta de tus faltantes de inventario y descuadres antes de descontarte.</div>
+              {favAp.map((a,k)=><div key={k} style={{display:"flex",justifyContent:"space-between",gap:10,fontSize:13,padding:"2px 0"}}><span>{a.concepto||INF_TIPO[a.tipo]||"Descuento"} <span className="header-sub" style={{fontSize:11}}>({infFecha(a.fecha)}, de {fmt(a.monto)})</span></span><b style={{whiteSpace:"nowrap",color:"var(--green)"}}>−{fmt(a.valor)}</b></div>)}
+              {favUsado>0 && <div style={{display:"flex",justifyContent:"space-between",gap:10,fontSize:13,fontWeight:800,borderTop:"1px solid var(--bd)",marginTop:4,paddingTop:4}}><span>Ya restado</span><span style={{color:"var(--green)"}}>−{fmt(favUsado)}</span></div>}
+              {favDisp>0 && <div className="header-sub" style={{fontSize:12,marginTop:4}}>Te quedan {fmt(favDisp)} a favor para los faltantes que salgan después.</div>}
+            </div>
+          </div>)}
           <div className="result-row" style={{marginTop:6}}><span className="result-label" style={{fontWeight:800}}>Total a descontar en esta quincena</span><span className="result-value" style={{fontWeight:900,color:"var(--red)",fontSize:17}}>{fmt(inf.a_descontar)}</span></div>
           <div style={{margin:"14px 0 10px",padding:"12px 13px",borderRadius:12,background:"var(--sf2)",border:"1px solid var(--bd2)"}}>
             <div style={{fontWeight:800,marginBottom:6,color:"var(--tb)"}}>✍️ Autorización de descuento</div>

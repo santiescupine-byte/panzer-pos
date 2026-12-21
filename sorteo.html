@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Sorteo de turnos · Panzer Carwash</title>
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--ink:#1b2430;--mut:#5d6875;--line:#dfe4ea;--m:#ffe08a;--mi:#4a3500;--t:#ffb385;--ti:#4f1f00;--n:#2f4674;--ni:#fff;--ok:#1f8a4c;--bad:#b3261e;--acc:#0b63ce}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;line-height:1.35}
+main{max-width:980px;margin:0 auto;padding:18px 14px 40px}
+h1{font-size:26px;margin:0}
+.sub{color:var(--mut);margin:2px 0 14px;font-size:16px}
+.demo{background:#fff4d6;border:1px solid #e8c56a;color:#5a4300;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:15px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.demo button{font:inherit;border:1px solid #c9a23c;background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}
+.aviso{border-radius:10px;padding:12px 14px;margin-bottom:12px;font-weight:600;font-size:16px}
+.aviso.cerrado{background:#eef1f4;color:var(--mut)}
+.aviso.listo{background:#dff3e6;color:#12592f}
+.nota{color:var(--mut);font-size:14px;margin:-4px 0 12px}
+.cols{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:860px){.cols{grid-template-columns:1fr 330px;align-items:start}.lado{position:sticky;top:14px}}
+@media(max-width:859px){.lado{order:-1}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{font-size:19px;margin:0 0 10px}
+.gente{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;padding:0;list-style:none}
+.gente li{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font-size:15px;color:var(--mut)}
+.gente li.ya{background:#dff3e6;border-color:#b6dfc5;color:#12592f;font-weight:600}
+.gente li small{font-size:12px;opacity:.8}
+table{width:100%;border-collapse:separate;border-spacing:6px;table-layout:fixed}
+th{font-weight:600;font-size:15px;padding:2px}
+thead th{text-align:center}
+tbody th{text-align:left;width:34%}
+tbody th span{display:block;font-weight:400;font-size:13px;color:var(--mut)}
+td{height:56px;border-radius:10px;text-align:center;font-size:18px;font-weight:700;border:2px dashed #c9d1da;color:#a3adb8;background:#fafbfc;transition:transform .15s,box-shadow .15s}
+td.M.lleno{background:var(--m);color:var(--mi);border:2px solid var(--m)}
+td.T.lleno{background:var(--t);color:var(--ti);border:2px solid var(--t)}
+td.N.lleno{background:var(--n);color:var(--ni);border:2px solid var(--n)}
+td.L.lleno{background:#dff3e6;color:#12592f;border:2px solid #b6dfc5}
+td.pes{position:relative}
+td.pes::after{content:'★';position:absolute;top:2px;right:7px;font-size:13px;opacity:.75}
+.ley{color:var(--mut);font-size:14px;margin:-4px 2px 12px}
+td.gira{border:2px solid var(--acc);box-shadow:0 0 0 3px rgba(11,99,206,.25);transform:scale(1.04);color:var(--acc)}
+td.nuevo{animation:pop .6s ease}
+@keyframes pop{0%{transform:scale(.7)}60%{transform:scale(1.12)}100%{transform:scale(1)}}
+.puntos{display:flex;justify-content:center;gap:14px;margin:6px 0 12px}
+.puntos i{width:18px;height:18px;border-radius:50%;border:2px solid #9aa5b1;background:#fff}
+.puntos i.on{background:var(--ink);border-color:var(--ink)}
+.teclas{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.teclas button{font:inherit;font-size:24px;font-weight:600;height:58px;border-radius:12px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer}
+.teclas button:active{background:#e9eef4}
+.teclas button.aux{font-size:15px;font-weight:500;color:var(--mut)}
+.teclas button:disabled{opacity:.45;cursor:default}
+.msg{min-height:24px;text-align:center;margin-top:10px;font-size:15px;color:var(--mut)}
+.msg.mal{color:var(--bad);font-weight:600}
+details{margin-top:14px;color:var(--mut);font-size:15px}
+details summary{cursor:pointer;color:var(--ink);font-weight:600}
+details li{margin:4px 0}
+.velo{position:fixed;inset:0;background:rgba(15,23,34,.55);display:none;align-items:center;justify-content:center;padding:16px;z-index:10}
+.velo.on{display:flex}
+.res{background:#fff;border-radius:16px;padding:22px 20px;max-width:420px;width:100%;text-align:center}
+.res h3{font-size:22px;margin:0 0 4px}
+.res p{margin:0 0 14px;color:var(--mut)}
+.res .b{border-radius:12px;padding:12px;margin-bottom:10px;text-align:left}
+.res .b small{display:block;font-size:13px;opacity:.85;font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.res .b b{display:block;font-size:19px}
+.res .b span{font-size:15px}
+.res .b.L{background:#dff3e6;color:#12592f}.res .b.M{background:var(--m);color:var(--mi)}.res .b.T{background:var(--t);color:var(--ti)}.res .b.N{background:var(--n);color:var(--ni)}
+.res button{font:inherit;font-size:17px;font-weight:600;border:0;background:var(--ink);color:#fff;border-radius:12px;padding:12px 28px;cursor:pointer;margin-top:4px}
+@media(prefers-reduced-motion:reduce){td,td.nuevo{transition:none;animation:none}}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="titulo">Sorteo de turnos</h1>
+  <div class="sub" id="sub">Cargando…</div>
+  <div class="demo" id="demo" hidden><span><b>Modo de prueba.</b> Nada se guarda. Cualquier PIN de 4 números saca los turnos de un participante al azar.</span><button id="demoReset" type="button">Empezar de nuevo</button></div>
+  <div id="aviso"></div>
+  <ul class="gente" id="gente"></ul>
+  <div class="cols">
+    <div id="tablero"></div>
+    <div class="lado">
+      <div class="card" id="pinCard">
+        <h2>Ingresa tu PIN para sacar tus turnos</h2>
+        <div class="puntos" id="puntos"><i></i><i></i><i></i><i></i></div>
+        <div class="teclas" id="teclas"></div>
+        <div class="msg" id="msg"></div>
+      </div>
+      <details>
+        <summary>Cómo funciona</summary>
+        <ul>
+          <li>A cada persona le toca <b>un turno en Navidad</b> (24 o 25) y <b>un turno en Año Nuevo</b> (31 o 1).</li>
+          <li>Los turnos con ★ son los pesados: noche del 24, mañana del 25, noche del 31 y mañana del 1. <b>A quien le toque uno pesado en Navidad no le toca otro pesado en Año Nuevo.</b></li>
+          <li>Todos tienen <b>la misma probabilidad</b> de sacar un turno pesado: 2 de cada 3. No importa quién entre primero.</li>
+          <li>El sistema escoge al azar en el momento en que ingresas tu PIN. No se puede repetir: si vuelves a entrar, te muestra los mismos turnos.</li>
+          <li>Nunca te toca un turno que te deje con menos de 12 horas de descanso frente a tus turnos normales de los días vecinos.</li>
+          <li>El turno de noche empieza a las 10 pm del día que aparece y termina a las 6 am del día siguiente.</li>
+        </ul>
+      </details>
+    </div>
+  </div>
+</main>
+<div class="velo" id="velo"><div class="res" id="res"></div></div>
+<script>
+const SUPABASE_URL = 'https://gmwqxqeiocjcpablxjcn.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imdtd3F4cWVpb2NqY3BhYmx4amNuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAzMzYwMDksImV4cCI6MjA5NTkxMjAwOX0.O_fSFAHUiZtDNIRShumewEqkPExITBRuxVO2qbMuzxY';
+const qs = new URLSearchParams(location.search);
+const SORTEO = qs.get('s') || 'fin-2026-bolivariana';
+const DEMO = qs.has('demo') || location.hash.indexOf('demo') >= 0;
+const FR = {M:['Mañana','6 am a 2 pm'], T:['Tarde','2 pm a 10 pm'], N:['Noche','10 pm a 6 am']};
+const GR = {'1-navidad':'Navidad', '2-anio-nuevo':'Año Nuevo'};
+const DIA = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+const MES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+const $ = id => document.getElementById(id);
+const fechaDe = s => { const [a,m,d] = s.split('-').map(Number); return new Date(a, m-1, d); };
+const fCorta = s => { const f = fechaDe(s); return DIA[f.getDay()].slice(0,3) + ' ' + f.getDate() + ' ' + MES[f.getMonth()].slice(0,3); };
+const fLarga = s => { const f = fechaDe(s); return DIA[f.getDay()] + ' ' + f.getDate() + ' de ' + MES[f.getMonth()]; };
+const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+let estado = null, pin = '', ocupado = false;
+
+// ---------- servidor ----------
+async function rpc(fn, args){
+  const r = await fetch(SUPABASE_URL + '/rest/v1/rpc/' + fn, {method:'POST',
+    headers:{'Content-Type':'application/json', apikey:SUPABASE_ANON_KEY, Authorization:'Bearer ' + SUPABASE_ANON_KEY},
+    body: JSON.stringify(args)});
+  if(!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+
+// ---------- modo de prueba: misma lógica, en memoria ----------
+const demo = (() => {
+  const fechas = [['1-navidad','2026-12-24'],['1-navidad','2026-12-25'],['2-anio-nuevo','2026-12-31'],['2-anio-nuevo','2027-01-01']];
+  const pesados = ['24N','25M','31N','01M'], MAXP = 1, grupos = ['1-navidad','2-anio-nuevo'];
+  const nombres = [['Abel','Bolivariana'],['Didier','Bolivariana'],['Jeisson','Bolivariana'],['Yohan','Bolivariana'],['Jesús','Bello'],['Overly','Bello']];
+  const vetos = {Abel:['25N'], Didier:['24M','31M','31T'], Jeisson:['24M','24T','01T','01N'], 'Jesús':['24M','24T','24N','25N','31M','01T','01N'],
+                 Overly:['24M','25T','25N','31M','31T','31N','01N'], Yohan:['25T','25N','31M','01N']};
+  let bloques, gente, soluciones;
+  const clave = b => b.fecha.slice(8) + b.franja;
+  const vetado = (n, b) => (vetos[n] || []).includes(clave(b));
+  // todos los repartos válidos de una ronda: a la persona k le toca r[k]
+  function repartos(grupo){
+    const bs = bloques.filter(b => b.grupo === grupo), out = [];
+    (function ir(k, usados){
+      if(k === nombres.length){ out.push(usados.slice()); return; }
+      for(const b of bs) if(!usados.includes(b) && !vetado(nombres[k][0], b)){ usados.push(b); ir(k + 1, usados); usados.pop(); }
+    })(0, []);
+    return out;
+  }
+  function reset(){
+    let id = 0; bloques = [];
+    fechas.forEach(([grupo, fecha]) => ['M','T','N'].forEach(franja => bloques.push({id: ++id, grupo, fecha, franja, quien: null, pesado: pesados.includes(fecha.slice(8) + franja)})));
+    gente = nombres.map(([corto, sede]) => ({corto, sede, ya: false}));
+    // repartos completos sin pasarse de pesados; todos los patrones de "quién lleva pesado" pesan lo mismo
+    const r1 = repartos(grupos[0]), r2 = repartos(grupos[1]); soluciones = [];
+    for(const a of r1) for(const b of r2){
+      const pes = nombres.map((_, k) => (a[k].pesado ? 1 : 0) + (b[k].pesado ? 1 : 0));
+      if(pes.every(x => x <= MAXP)) soluciones.push({bl: [a, b], pat: pes.join('')});
+    }
+    const cuenta = {}; soluciones.forEach(x => cuenta[x.pat] = (cuenta[x.pat] || 0) + 1);
+    const patrones = Object.keys(cuenta).length;
+    soluciones.forEach(x => x.peso = 1 / (patrones * cuenta[x.pat]));
+  }
+  reset();
+  return {
+    reset,
+    estado: () => ({ok: true, titulo: 'Turnos de Navidad y Año Nuevo', sede: 'Bolivariana', activo: true, bloques: bloques.map(b => ({...b})), participantes: gente.map(g => ({...g}))}),
+    jugar(){
+      const faltan = gente.filter(g => !g.ya);
+      if(!faltan.length) return {ok: false, error: 'Ya todos sacaron sus turnos'};
+      const yo = faltan[Math.floor(Math.random() * faltan.length)], k = gente.indexOf(yo);
+      // repartos que cuadran con lo que ya salió; se escoge uno según su peso y se toman solo mis turnos
+      const sirven = soluciones.filter(x => x.bl.every(r => r.every((b, j) => !b.quien ? !gente[j].ya : b.quien === gente[j].corto)));
+      let t = Math.random() * sirven.reduce((a, x) => a + x.peso, 0), sol = sirven[sirven.length - 1];
+      for(const x of sirven){ t -= x.peso; if(t <= 0){ sol = x; break; } }
+      sol.bl.forEach(r => r[k].quien = yo.corto);
+      yo.ya = true;
+      return {ok: true, ya: false, corto: yo.corto, bloques: bloques.filter(b => b.quien === yo.corto).map(b => ({...b}))};
+    }
+  };
+})();
+
+const traerEstado = () => DEMO ? Promise.resolve(demo.estado()) : rpc('sorteo_estado', {p_sorteo: SORTEO});
+const jugar = p => DEMO ? Promise.resolve(demo.jugar()) : rpc('sorteo_jugar', {p_sorteo: SORTEO, p_pin: p});
+
+// ---------- pantalla ----------
+function pintar(){
+  const e = estado;
+  if(!e || !e.ok){ $('sub').textContent = 'No se encontró el sorteo.'; return; }
+  $('titulo').textContent = 'Sorteo: ' + e.titulo;
+  const ya = e.participantes.filter(p => p.ya).length, tot = e.participantes.length;
+  $('sub').textContent = 'Sede ' + e.sede + ' · han sacado turno ' + ya + ' de ' + tot;
+  $('gente').innerHTML = e.participantes.map(p => '<li class="' + (p.ya ? 'ya' : '') + '">' + (p.ya ? '✓ ' : '') + esc(p.corto) + ' <small>' + esc(p.sede) + '</small></li>').join('');
+  const completo = tot > 0 && ya === tot;
+  $('aviso').innerHTML = completo ? '<div class="aviso listo">Sorteo completo. Así quedaron los turnos.</div>'
+    : (!e.activo ? '<div class="aviso cerrado">El sorteo todavía no está abierto.</div>' : '');
+  let h = '';
+  for(const g of Object.keys(GR)){
+    const bs = e.bloques.filter(b => b.grupo === g); if(!bs.length) continue;
+    const fechas = [...new Set(bs.map(b => b.fecha))];
+    h += '<div class="card" style="margin-bottom:14px"><h2>' + GR[g] + '</h2><table><thead><tr><th></th>' + fechas.map(f => '<th>' + fCorta(f) + '</th>').join('') + '</tr></thead><tbody>';
+    for(const fr of ['M','T','N']){
+      h += '<tr><th>' + FR[fr][0] + '<span>' + FR[fr][1] + '</span></th>';
+      for(const f of fechas){ const b = bs.find(x => x.fecha === f && x.franja === fr);
+        h += b ? '<td id="b' + b.id + '" class="' + fr + (b.pesado ? ' pes' : '') + (b.quien ? ' lleno' : '') + '">' + (b.quien ? esc(b.quien) : '?') + '</td>' : '<td></td>'; }
+      h += '</tr>';
+    }
+    h += '</tbody></table></div>';
+  }
+  if(e.bloques.some(b => b.pesado)) h += '<div class="ley">★ Turno pesado. A quien le toque uno en Navidad no le toca otro en Año Nuevo.</div>';
+  $('tablero').innerHTML = h;
+  const cerrado = !e.activo || completo;
+  document.querySelectorAll('#teclas button').forEach(b => b.disabled = cerrado || ocupado);
+  $('pinCard').style.opacity = cerrado ? .55 : 1;
+}
+function puntos(){ [...$('puntos').children].forEach((i, k) => i.classList.toggle('on', k < pin.length)); }
+function mensaje(t, mal){ $('msg').textContent = t || ''; $('msg').className = 'msg' + (mal ? ' mal' : ''); }
+
+async function refrescar(){
+  if(ocupado) return;
+  try{ const e = await traerEstado(); if(!ocupado){ estado = e; pintar(); } }catch(err){ if(!estado) $('sub').textContent = 'Sin conexión. Reintentando…'; }
+}
+
+const espera = ms => new Promise(r => setTimeout(r, ms));
+async function ruleta(antes, bloques){
+  const lento = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  for(const b of bloques){
+    const libres = antes.bloques.filter(x => x.grupo === b.grupo && !x.quien).map(x => $('b' + x.id)).filter(Boolean);
+    const fin = $('b' + b.id);
+    if(!lento && libres.length > 1){
+      let ant = null;
+      for(let i = 0; i < 16; i++){
+        const c = libres[Math.floor(Math.random() * libres.length)];
+        if(ant) ant.classList.remove('gira'); c.classList.add('gira'); ant = c;
+        await espera(70 + i * 9);
+      }
+      if(ant) ant.classList.remove('gira');
+    }
+    if(fin){ fin.textContent = b._quien; fin.classList.add('lleno', 'nuevo'); }
+    await espera(lento ? 100 : 500);
+  }
+}
+function mostrar(r){
+  const filas = r.bloques.map(b => '<div class="b ' + b.franja + '"><small>' + (GR[b.grupo] || '') + (b.pesado ? ' · ★ turno pesado' : '') + '</small><b>' + fLarga(b.fecha) + '</b><span>' + FR[b.franja][0] + ' · ' + FR[b.franja][1] + (b.franja === 'N' ? ' del día siguiente' : '') + '</span></div>').join('');
+  $('res').innerHTML = '<h3>' + esc(r.corto) + (r.ya ? ', ya habías sacado tus turnos' : ', estos son tus turnos') + '</h3><p>' + (r.ya ? 'Son los mismos de antes:' : 'Quedaron guardados en el tablero.') + '</p>' + filas + '<button type="button" id="cerrar">Listo</button>';
+  $('velo').classList.add('on');
+  $('cerrar').onclick = () => { $('velo').classList.remove('on'); refrescar(); };
+  $('cerrar').focus();
+}
+
+async function enviar(){
+  if(ocupado) return;
+  ocupado = true; const p = pin; pin = ''; puntos(); mensaje('Sorteando…'); pintar();
+  if(innerWidth < 860) $('tablero').scrollIntoView({behavior:'smooth', block:'start'});
+  try{
+    const antes = estado;
+    const r = await jugar(p);
+    if(!r || !r.ok){ mensaje((r && r.error) || 'No se pudo. Intenta de nuevo.', true); }
+    else{
+      mensaje('');
+      if(!r.ya){ r.bloques.forEach(b => b._quien = r.corto); await ruleta(antes, r.bloques); }
+      mostrar(r);
+    }
+  }catch(err){ mensaje('Sin conexión. Intenta de nuevo.', true); }
+  ocupado = false;
+  try{ estado = await traerEstado(); }catch(e){}
+  if(!$('velo').classList.contains('on')) pintar(); else document.querySelectorAll('#teclas button').forEach(b => b.disabled = false);
+}
+function tecla(k){
+  if(ocupado || !estado || !estado.activo) return;
+  if(k === 'borrar') pin = ''; else if(k === 'atras') pin = pin.slice(0, -1); else if(pin.length < 4) pin += k;
+  puntos(); if(pin.length) mensaje('');
+  if(pin.length === 4) enviar();
+}
+
+$('teclas').innerHTML = ['1','2','3','4','5','6','7','8','9','borrar','0','atras'].map(k =>
+  '<button type="button" data-k="' + k + '"' + (k.length > 1 ? ' class="aux"' : '') + '>' + (k === 'borrar' ? 'Borrar' : k === 'atras' ? '⌫' : k) + '</button>').join('');
+$('teclas').addEventListener('click', e => { const b = e.target.closest('button'); if(b && !b.disabled) tecla(b.dataset.k); });
+document.addEventListener('keydown', e => {
+  if($('velo').classList.contains('on')) return;
+  if(/^[0-9]$/.test(e.key)) tecla(e.key); else if(e.key === 'Backspace') tecla('atras');
+});
+if(DEMO){ $('demo').hidden = false; $('demoReset').onclick = () => { demo.reset(); pin = ''; puntos(); mensaje(''); refrescar(); }; }
+refrescar();
+setInterval(() => { if(!$('velo').classList.contains('on')) refrescar(); }, 5000);
+</script>
+</body>
+</html>

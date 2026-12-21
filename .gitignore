@@ -6,6 +6,8 @@
 !admin.html
 !operador.html
 !cortesia.html
+# Sorteo de turnos de fiestas (dic-2026): página puntual, se borra cuando pase
+!sorteo.html
 !index.html
 !sw.js
 !catalogo_demo.js

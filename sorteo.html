@@ -18,6 +18,12 @@ h1{font-size:26px;margin:0}
 .aviso{border-radius:10px;padding:12px 14px;margin-bottom:12px;font-weight:600;font-size:16px}
 .aviso.cerrado{background:#eef1f4;color:var(--mut)}
 .aviso.listo{background:#dff3e6;color:#12592f}
+.cuenta{background:var(--ink);color:#fff;border-radius:14px;padding:18px 16px;margin-bottom:12px;text-align:center}
+.cuenta .c1{font-size:17px;font-weight:600}
+.cuenta .c2{font-size:54px;font-weight:700;letter-spacing:.04em;font-variant-numeric:tabular-nums;line-height:1.15;margin:4px 0}
+.cuenta .c3{font-size:14px;opacity:.85}
+.cuenta .c4{font-size:15px;margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.25)}
+@media(max-width:480px){.cuenta .c2{font-size:44px}}
 .nota{color:var(--mut);font-size:14px;margin:-4px 0 12px}
 .cols{display:grid;grid-template-columns:1fr;gap:14px}
 @media(min-width:860px){.cols{grid-template-columns:1fr 330px;align-items:start}.lado{position:sticky;top:14px}}
@@ -130,6 +136,12 @@ const fLarga = s => { const f = fechaDe(s); return DIA[f.getDay()] + ' ' + f.get
 const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 let estado = null, pin = '', ocupado = false, modoCambio = false, sel = [], pinAdm = '', relojAdm = null;
+// cuenta regresiva: se usa la hora del SERVIDOR (desfase = hora del servidor − hora de este equipo), no la del celular
+let desfase = 0;
+const faltaMs = () => (estado && estado.abre_en) ? (Date.parse(estado.abre_en) - (Date.now() + desfase)) : 0;
+const horaAbre = () => new Date(estado.abre_en).toLocaleTimeString('es-CO', {hour:'numeric', minute:'2-digit', timeZone:'America/Bogota'});
+const reloj = ms => { const t = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), x = t % 60, d2 = n => String(n).padStart(2, '0');
+  return (h ? h + ':' + d2(m) : String(m)) + ':' + d2(x); };
 
 // ---------- servidor ----------
 async function rpc(fn, args){
@@ -141,6 +153,7 @@ async function rpc(fn, args){
 }
 
 // ---------- modo de prueba: misma lógica, en memoria ----------
+const demoAbre = Number(qs.get('cuenta')) > 0 ? Date.now() + Number(qs.get('cuenta')) * 1000 : 0;   // prueba: ?demo&cuenta=30
 const demo = (() => {
   const fechas = [['1-navidad','2026-12-24'],['1-navidad','2026-12-25'],['2-anio-nuevo','2026-12-31'],['2-anio-nuevo','2027-01-01']];
   const pesados = ['24N','25M','31N','01M'], MAXP = 1, grupos = ['1-navidad','2-anio-nuevo'];
@@ -176,7 +189,8 @@ const demo = (() => {
   reset();
   return {
     reset,
-    estado: () => ({ok: true, titulo: 'Turnos de Navidad y Año Nuevo', sede: 'Bolivariana', activo: true, bloques: bloques.map(b => ({...b})), participantes: gente.map(g => ({...g}))}),
+    estado: () => ({ok: true, titulo: 'Turnos de Navidad y Año Nuevo', sede: 'Bolivariana', activo: Date.now() >= demoAbre, abre_en: demoAbre ? new Date(demoAbre).toISOString() : null, ahora: new Date().toISOString(),
+      aviso: demoAbre ? 'El sorteo se repite para que participen todos. Los turnos del primer sorteo quedaron sin efecto.' : null, bloques: bloques.map(b => ({...b})), participantes: gente.map(g => ({...g}))}),
     jugar(){
       const faltan = gente.filter(g => !g.ya);
       if(!faltan.length) return {ok: true, admin: true, completo: true};
@@ -220,8 +234,10 @@ function pintar(){
   $('sub').textContent = 'Sede ' + e.sede + ' · han sacado turno ' + ya + ' de ' + tot;
   $('gente').innerHTML = e.participantes.map(p => '<li class="' + (p.ya ? 'ya' : '') + '">' + (p.ya ? '✓ ' : '') + esc(p.corto) + ' <small>' + esc(p.sede) + '</small></li>').join('');
   const completo = tot > 0 && ya === tot;
+  const porAbrir = !completo && !e.activo && faltaMs() > 0;
   $('aviso').innerHTML = completo ? '<div class="aviso listo">Sorteo completo. Así quedaron los turnos.</div>'
-    : (!e.activo ? '<div class="aviso cerrado">El sorteo todavía no está abierto.</div>' : '');
+    : porAbrir ? '<div class="cuenta"><div class="c1">El sorteo abre a las ' + horaAbre() + '</div><div class="c2" id="cuenta">' + reloj(faltaMs()) + '</div><div class="c3">Se activa solo: no hace falta recargar la página.</div>' + (e.aviso ? '<div class="c4">' + esc(e.aviso) + '</div>' : '') + '</div>'
+    : (!e.activo ? '<div class="aviso cerrado">' + (e.abre_en ? 'Abriendo el sorteo…' : 'El sorteo todavía no está abierto.') + '</div>' : '');
   let h = '';
   for(const g of Object.keys(GR)){
     const bs = e.bloques.filter(b => b.grupo === g); if(!bs.length) continue;
@@ -241,7 +257,7 @@ function pintar(){
   if(!completo && modoCambio) salirAdm();
   $('adm').innerHTML = modoCambio ? '<div class="adm"><span class="guia">Toca dos turnos para cambiarlos entre sí.</span><button type="button" id="admNo">Salir</button></div>' : '';
   if($('admNo')) $('admNo').onclick = () => { salirAdm(); pintar(); };
-  $('pinTit').textContent = completo ? 'Ingresa tu PIN para ver tus turnos' : 'Ingresa tu PIN para sacar tus turnos';
+  $('pinTit').textContent = completo ? 'Ingresa tu PIN para ver tus turnos' : porAbrir ? 'El teclado se activa a las ' + horaAbre() : 'Ingresa tu PIN para sacar tus turnos';
   const cerrado = !e.activo;
   document.querySelectorAll('#teclas button').forEach(b => b.disabled = cerrado || ocupado);
   $('pinCard').style.opacity = cerrado ? .55 : 1;
@@ -255,8 +271,15 @@ function mensaje(t, mal){ $('msg').textContent = t || ''; $('msg').className = '
 
 async function refrescar(){
   if(ocupado) return;
-  try{ const e = await traerEstado(); if(!ocupado){ estado = e; pintar(); } }catch(err){ if(!estado) $('sub').textContent = 'Sin conexión. Reintentando…'; }
+  try{ const e = await traerEstado(); if(e && e.ahora) desfase = Date.parse(e.ahora) - Date.now(); if(!ocupado){ estado = e; pintar(); } }catch(err){ if(!estado) $('sub').textContent = 'Sin conexión. Reintentando…'; }
 }
+// el reloj baja cada segundo; al llegar a cero se consulta al servidor y el teclado se activa solo
+setInterval(() => {
+  if(!estado || !estado.abre_en || estado.activo) return;
+  const f = faltaMs(), c = $('cuenta');
+  if(f > 0){ if(c) c.textContent = reloj(f); }
+  else if(!$('velo').classList.contains('on')){ if(c) pintar(); refrescar(); }
+}, 1000);
 
 const espera = ms => new Promise(r => setTimeout(r, ms));
 async function ruleta(antes, bloques){

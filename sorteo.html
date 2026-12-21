@@ -41,6 +41,16 @@ td.L.lleno{background:#dff3e6;color:#12592f;border:2px solid #b6dfc5}
 td.pes{position:relative}
 td.pes::after{content:'★';position:absolute;top:2px;right:7px;font-size:13px;opacity:.75}
 .ley{color:var(--mut);font-size:14px;margin:-4px 2px 12px}
+td.sel{outline:4px solid var(--acc);outline-offset:1px}
+.modo td.lleno{cursor:pointer}
+.adm{margin:0 2px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.adm button,.res .fila button{font:inherit;font-size:15px;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;padding:9px 14px;cursor:pointer}
+.adm .guia{color:var(--acc);font-weight:600;font-size:15px}
+.res .fila{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.res .fila button.pri{background:var(--ink);color:#fff;border-color:var(--ink);font-weight:600}
+.res .av{background:#fff4d6;border:1px solid #e8c56a;color:#5a4300;border-radius:10px;padding:10px 12px;text-align:left;font-size:15px;margin-bottom:12px}
+.res .av ul{margin:6px 0 0;padding-left:18px}
+.res .err{color:var(--bad);font-weight:600;min-height:22px;margin-bottom:8px;font-size:15px}
 td.gira{border:2px solid var(--acc);box-shadow:0 0 0 3px rgba(11,99,206,.25);transform:scale(1.04);color:var(--acc)}
 td.nuevo{animation:pop .6s ease}
 @keyframes pop{0%{transform:scale(.7)}60%{transform:scale(1.12)}100%{transform:scale(1)}}
@@ -75,14 +85,14 @@ details li{margin:4px 0}
 <main>
   <h1 id="titulo">Sorteo de turnos</h1>
   <div class="sub" id="sub">Cargando…</div>
-  <div class="demo" id="demo" hidden><span><b>Modo de prueba.</b> Nada se guarda. Cualquier PIN de 4 números saca los turnos de un participante al azar.</span><button id="demoReset" type="button">Empezar de nuevo</button></div>
+  <div class="demo" id="demo" hidden><span><b>Modo de prueba.</b> Nada se guarda. Cualquier PIN de 4 números saca los turnos de un participante al azar; con el sorteo completo, cualquier PIN entra como administrador.</span><button id="demoReset" type="button">Empezar de nuevo</button></div>
   <div id="aviso"></div>
   <ul class="gente" id="gente"></ul>
   <div class="cols">
-    <div id="tablero"></div>
+    <div><div id="tablero"></div><div id="adm"></div></div>
     <div class="lado">
       <div class="card" id="pinCard">
-        <h2>Ingresa tu PIN para sacar tus turnos</h2>
+        <h2 id="pinTit">Ingresa tu PIN para sacar tus turnos</h2>
         <div class="puntos" id="puntos"><i></i><i></i><i></i><i></i></div>
         <div class="teclas" id="teclas"></div>
         <div class="msg" id="msg"></div>
@@ -118,7 +128,7 @@ const fCorta = s => { const f = fechaDe(s); return DIA[f.getDay()].slice(0,3) + 
 const fLarga = s => { const f = fechaDe(s); return DIA[f.getDay()] + ' ' + f.getDate() + ' de ' + MES[f.getMonth()]; };
 const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-let estado = null, pin = '', ocupado = false;
+let estado = null, pin = '', ocupado = false, modoCambio = false, sel = [], pinAdm = '', relojAdm = null;
 
 // ---------- servidor ----------
 async function rpc(fn, args){
@@ -168,7 +178,7 @@ const demo = (() => {
     estado: () => ({ok: true, titulo: 'Turnos de Navidad y Año Nuevo', sede: 'Bolivariana', activo: true, bloques: bloques.map(b => ({...b})), participantes: gente.map(g => ({...g}))}),
     jugar(){
       const faltan = gente.filter(g => !g.ya);
-      if(!faltan.length) return {ok: false, error: 'Ya todos sacaron sus turnos'};
+      if(!faltan.length) return {ok: true, admin: true, completo: true};
       const yo = faltan[Math.floor(Math.random() * faltan.length)], k = gente.indexOf(yo);
       // repartos que cuadran con lo que ya salió; se escoge uno según su peso y se toman solo mis turnos
       const sirven = soluciones.filter(x => x.bl.every(r => r.every((b, j) => !b.quien ? !gente[j].ya : b.quien === gente[j].corto)));
@@ -177,12 +187,28 @@ const demo = (() => {
       sol.bl.forEach(r => r[k].quien = yo.corto);
       yo.ya = true;
       return {ok: true, ya: false, corto: yo.corto, bloques: bloques.filter(b => b.quien === yo.corto).map(b => ({...b}))};
+    },
+    intercambiar(ia, ib, forzar){
+      if(gente.some(g => !g.ya)) return {ok: false, error: 'Los turnos se pueden mover cuando todos hayan sacado los suyos'};
+      const a = bloques.find(b => b.id === ia), b = bloques.find(x => x.id === ib);
+      if(!a || !b || a === b) return {ok: false, error: 'Escoge dos turnos distintos que ya tengan persona'};
+      if(a.grupo !== b.grupo) return {ok: false, error: 'Los dos turnos deben ser de Navidad, o los dos de Año Nuevo'};
+      const avisos = [], pesDe = n => bloques.filter(x => x.quien === n && x.pesado).length;
+      if(vetado(a.quien, b)) avisos.push(a.quien + ' quedaría con menos de 12 horas de descanso');
+      if(vetado(b.quien, a)) avisos.push(b.quien + ' quedaría con menos de 12 horas de descanso');
+      const na = pesDe(a.quien) - (a.pesado ? 1 : 0) + (b.pesado ? 1 : 0), nb = pesDe(b.quien) - (b.pesado ? 1 : 0) + (a.pesado ? 1 : 0);
+      if(na > MAXP) avisos.push(a.quien + ' quedaría con ' + na + ' turnos pesados');
+      if(nb > MAXP) avisos.push(b.quien + ' quedaría con ' + nb + ' turnos pesados');
+      if(avisos.length && !forzar) return {ok: false, confirmar: true, avisos};
+      const qa = a.quien, qb = b.quien; a.quien = qb; b.quien = qa;
+      return {ok: true, a: qa, b: qb, avisos};
     }
   };
 })();
 
 const traerEstado = () => DEMO ? Promise.resolve(demo.estado()) : rpc('sorteo_estado', {p_sorteo: SORTEO});
 const jugar = p => DEMO ? Promise.resolve(demo.jugar()) : rpc('sorteo_jugar', {p_sorteo: SORTEO, p_pin: p});
+const intercambiar = (p, a, b, forzar) => DEMO ? Promise.resolve(demo.intercambiar(a, b, forzar)) : rpc('sorteo_intercambiar', {p_sorteo: SORTEO, p_pin: p, p_a: a, p_b: b, p_forzar: !!forzar});
 
 // ---------- pantalla ----------
 function pintar(){
@@ -203,17 +229,26 @@ function pintar(){
     for(const fr of ['M','T','N']){
       h += '<tr><th>' + FR[fr][0] + '<span>' + FR[fr][1] + '</span></th>';
       for(const f of fechas){ const b = bs.find(x => x.fecha === f && x.franja === fr);
-        h += b ? '<td id="b' + b.id + '" class="' + fr + (b.pesado ? ' pes' : '') + (b.quien ? ' lleno' : '') + '">' + (b.quien ? esc(b.quien) : '?') + '</td>' : '<td></td>'; }
+        h += b ? '<td id="b' + b.id + '" data-id="' + b.id + '" class="' + fr + (b.pesado ? ' pes' : '') + (b.quien ? ' lleno' : '') + (sel.includes(b.id) ? ' sel' : '') + '">' + (b.quien ? esc(b.quien) : '?') + '</td>' : '<td></td>'; }
       h += '</tr>';
     }
     h += '</tbody></table></div>';
   }
   if(e.bloques.some(b => b.pesado)) h += '<div class="ley">★ Turno pesado. A quien le toque uno en Navidad no le toca otro en Año Nuevo.</div>';
   $('tablero').innerHTML = h;
-  const cerrado = !e.activo || completo;
+  $('tablero').classList.toggle('modo', modoCambio);
+  if(!completo && modoCambio) salirAdm();
+  $('adm').innerHTML = modoCambio ? '<div class="adm"><span class="guia">Toca dos turnos para cambiarlos entre sí.</span><button type="button" id="admNo">Salir</button></div>' : '';
+  if($('admNo')) $('admNo').onclick = () => { salirAdm(); pintar(); };
+  $('pinTit').textContent = completo ? 'Ingresa tu PIN para ver tus turnos' : 'Ingresa tu PIN para sacar tus turnos';
+  const cerrado = !e.activo;
   document.querySelectorAll('#teclas button').forEach(b => b.disabled = cerrado || ocupado);
   $('pinCard').style.opacity = cerrado ? .55 : 1;
 }
+const txtB = b => fCorta(b.fecha) + ' · ' + FR[b.franja][0];
+// modo de mover bloques: solo se abre con el PIN del administrador; el PIN queda en memoria y se olvida al salir o a los 3 minutos sin usarlo
+function salirAdm(){ modoCambio = false; sel = []; pinAdm = ''; clearTimeout(relojAdm); }
+function tocarAdm(){ clearTimeout(relojAdm); relojAdm = setTimeout(() => { salirAdm(); if(!$('velo').classList.contains('on')) pintar(); }, 180000); }
 function puntos(){ [...$('puntos').children].forEach((i, k) => i.classList.toggle('on', k < pin.length)); }
 function mensaje(t, mal){ $('msg').textContent = t || ''; $('msg').className = 'msg' + (mal ? ' mal' : ''); }
 
@@ -243,20 +278,59 @@ async function ruleta(antes, bloques){
 }
 function mostrar(r){
   const filas = r.bloques.map(b => '<div class="b ' + b.franja + '"><small>' + (GR[b.grupo] || '') + (b.pesado ? ' · ★ turno pesado' : '') + '</small><b>' + fLarga(b.fecha) + '</b><span>' + FR[b.franja][0] + ' · ' + FR[b.franja][1] + (b.franja === 'N' ? ' del día siguiente' : '') + '</span></div>').join('');
-  $('res').innerHTML = '<h3>' + esc(r.corto) + (r.ya ? ', ya habías sacado tus turnos' : ', estos son tus turnos') + '</h3><p>' + (r.ya ? 'Son los mismos de antes:' : 'Quedaron guardados en el tablero.') + '</p>' + filas + '<button type="button" id="cerrar">Listo</button>';
+  $('res').innerHTML = '<h3>' + esc(r.corto) + (r.ya ? ', ya habías sacado tus turnos' : ', estos son tus turnos') + '</h3><p>' + (r.ya ? 'Son estos:' : 'Quedaron guardados en el tablero.') + '</p>' + filas + '<button type="button" id="cerrar">Listo</button>';
   $('velo').classList.add('on');
   $('cerrar').onclick = () => { $('velo').classList.remove('on'); refrescar(); };
   $('cerrar').focus();
 }
 
+function pedirCambio(){
+  const a = estado.bloques.find(b => b.id === sel[0]), b = estado.bloques.find(x => x.id === sel[1]);
+  const cerrar = () => { $('velo').classList.remove('on'); sel = []; pintar(); };
+  const dibujar = (avisos, error) => {
+    $('res').innerHTML = '<h3>Cambiar turnos</h3>'
+      + '<p><b>' + esc(a.quien) + '</b> pasa a ' + txtB(b) + '<br><b>' + esc(b.quien) + '</b> pasa a ' + txtB(a) + '</p>'
+      + (avisos ? '<div class="av"><b>Este cambio rompe una regla del sorteo:</b><ul>' + avisos.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></div>' : '')
+      + '<div class="err" id="errAdm">' + esc(error || '') + '</div>'
+      + '<div class="fila"><button type="button" id="cNo">Cancelar</button><button type="button" class="pri" id="cSi">' + (avisos ? 'Cambiar de todas formas' : 'Cambiar') + '</button></div>';
+    $('velo').classList.add('on');
+    $('cNo').onclick = cerrar;
+    $('cSi').onclick = async () => {
+      $('cSi').disabled = true; $('errAdm').textContent = ''; tocarAdm();
+      try{
+        const r = await intercambiar(pinAdm, a.id, b.id, !!avisos);
+        if(r && r.ok){ $('velo').classList.remove('on'); sel = []; mensaje(''); estado = await traerEstado(); pintar(); }
+        else if(r && r.confirmar) dibujar(r.avisos, '');
+        else dibujar(avisos, (r && r.error) || 'No se pudo. Intenta de nuevo.');
+      }catch(err){ dibujar(avisos, 'Sin conexión. Intenta de nuevo.'); }
+    };
+    $('cSi').focus();
+  };
+  dibujar(null, '');
+}
+$('tablero').addEventListener('click', ev => {
+  if(!modoCambio || !estado) return;
+  const td = ev.target.closest('td.lleno'); if(!td) return;
+  const id = Number(td.dataset.id), b = estado.bloques.find(x => x.id === id); tocarAdm();
+  if(sel.includes(id)){ sel = sel.filter(x => x !== id); pintar(); return; }
+  if(sel.length === 1 && estado.bloques.find(x => x.id === sel[0]).grupo !== b.grupo){ sel = [id]; mensaje('Los dos turnos deben ser de Navidad, o los dos de Año Nuevo.', true); pintar(); return; }
+  sel = sel.concat(id).slice(-2); mensaje(''); pintar();
+  if(sel.length === 2) pedirCambio();
+});
+
 async function enviar(){
   if(ocupado) return;
-  ocupado = true; const p = pin; pin = ''; puntos(); mensaje('Sorteando…'); pintar();
+  const lleno = estado.participantes.every(x => x.ya);
+  ocupado = true; const p = pin; pin = ''; puntos(); mensaje(lleno ? 'Un momento…' : 'Sorteando…'); pintar();
   if(innerWidth < 860) $('tablero').scrollIntoView({behavior:'smooth', block:'start'});
   try{
     const antes = estado;
     const r = await jugar(p);
     if(!r || !r.ok){ mensaje((r && r.error) || 'No se pudo. Intenta de nuevo.', true); }
+    else if(r.admin){
+      if(r.completo){ pinAdm = p; modoCambio = true; sel = []; tocarAdm(); mensaje(''); }
+      else mensaje('Los turnos se pueden mover cuando todos hayan sacado los suyos.', true);
+    }
     else{
       mensaje('');
       if(!r.ya){ r.bloques.forEach(b => b._quien = r.corto); await ruleta(antes, r.bloques); }

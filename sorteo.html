@@ -101,8 +101,9 @@ details li{margin:4px 0}
         <summary>Cómo funciona</summary>
         <ul>
           <li>A cada persona le toca <b>un turno en Navidad</b> (24 o 25) y <b>un turno en Año Nuevo</b> (31 o 1).</li>
-          <li>Los turnos con ★ son los pesados: noche del 24, mañana del 25, noche del 31 y mañana del 1. <b>A quien le toque uno pesado en Navidad no le toca otro pesado en Año Nuevo.</b></li>
-          <li>Todos tienen <b>la misma probabilidad</b> de sacar un turno pesado: 2 de cada 3. No importa quién entre primero.</li>
+          <li>Los turnos con ★ son los <b>turnos especiales</b>: noche del 24, mañana del 25, noche del 31 y mañana del 1. <b>Quien trabaje uno de estos turnos recibe una bonificación adicional.</b></li>
+          <li>Nadie se queda con dos turnos especiales: a quien le toque uno en Navidad no le toca otro en Año Nuevo, para que la bonificación se reparta entre más compañeros.</li>
+          <li>Todos tienen <b>la misma probabilidad</b> de sacar un turno especial: 2 de cada 3. No importa quién entre primero.</li>
           <li>El sistema escoge al azar en el momento en que ingresas tu PIN. No se puede repetir: si vuelves a entrar, te muestra los mismos turnos.</li>
           <li>Nunca te toca un turno que te deje con menos de 12 horas de descanso frente a tus turnos normales de los días vecinos.</li>
           <li>El turno de noche empieza a las 10 pm del día que aparece y termina a las 6 am del día siguiente.</li>
@@ -197,8 +198,8 @@ const demo = (() => {
       if(vetado(a.quien, b)) avisos.push(a.quien + ' quedaría con menos de 12 horas de descanso');
       if(vetado(b.quien, a)) avisos.push(b.quien + ' quedaría con menos de 12 horas de descanso');
       const na = pesDe(a.quien) - (a.pesado ? 1 : 0) + (b.pesado ? 1 : 0), nb = pesDe(b.quien) - (b.pesado ? 1 : 0) + (a.pesado ? 1 : 0);
-      if(na > MAXP) avisos.push(a.quien + ' quedaría con ' + na + ' turnos pesados');
-      if(nb > MAXP) avisos.push(b.quien + ' quedaría con ' + nb + ' turnos pesados');
+      if(na > MAXP) avisos.push(a.quien + ' quedaría con ' + na + ' turnos especiales');
+      if(nb > MAXP) avisos.push(b.quien + ' quedaría con ' + nb + ' turnos especiales');
       if(avisos.length && !forzar) return {ok: false, confirmar: true, avisos};
       const qa = a.quien, qb = b.quien; a.quien = qb; b.quien = qa;
       return {ok: true, a: qa, b: qb, avisos};
@@ -234,7 +235,7 @@ function pintar(){
     }
     h += '</tbody></table></div>';
   }
-  if(e.bloques.some(b => b.pesado)) h += '<div class="ley">★ Turno pesado. A quien le toque uno en Navidad no le toca otro en Año Nuevo.</div>';
+  if(e.bloques.some(b => b.pesado)) h += '<div class="ley">★ Turno especial, con bonificación adicional. A quien le toque uno en Navidad no le toca otro en Año Nuevo.</div>';
   $('tablero').innerHTML = h;
   $('tablero').classList.toggle('modo', modoCambio);
   if(!completo && modoCambio) salirAdm();
@@ -277,7 +278,7 @@ async function ruleta(antes, bloques){
   }
 }
 function mostrar(r){
-  const filas = r.bloques.map(b => '<div class="b ' + b.franja + '"><small>' + (GR[b.grupo] || '') + (b.pesado ? ' · ★ turno pesado' : '') + '</small><b>' + fLarga(b.fecha) + '</b><span>' + FR[b.franja][0] + ' · ' + FR[b.franja][1] + (b.franja === 'N' ? ' del día siguiente' : '') + '</span></div>').join('');
+  const filas = r.bloques.map(b => '<div class="b ' + b.franja + '"><small>' + (GR[b.grupo] || '') + (b.pesado ? ' · ★ turno especial, con bonificación adicional' : '') + '</small><b>' + fLarga(b.fecha) + '</b><span>' + FR[b.franja][0] + ' · ' + FR[b.franja][1] + (b.franja === 'N' ? ' del día siguiente' : '') + '</span></div>').join('');
   $('res').innerHTML = '<h3>' + esc(r.corto) + (r.ya ? ', ya habías sacado tus turnos' : ', estos son tus turnos') + '</h3><p>' + (r.ya ? 'Son estos:' : 'Quedaron guardados en el tablero.') + '</p>' + filas + '<button type="button" id="cerrar">Listo</button>';
   $('velo').classList.add('on');
   $('cerrar').onclick = () => { $('velo').classList.remove('on'); refrescar(); };

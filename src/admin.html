@@ -98,6 +98,32 @@
     .empty{text-align:center;padding:48px 20px;color:var(--td);}
     .sec-title{font-size:18px;font-weight:800;color:var(--tb);}
     .muted{color:var(--td);font-size:12px;}
+    /* Tareas: vista de semana (cronograma) */
+    .tsem-wrap{overflow:auto;border:1px solid var(--bd);border-radius:var(--r);background:var(--sf);box-shadow:var(--shadow);}
+    body.pz-ancha .app{max-width:1560px;}   /* el cronograma necesita el ancho de la pantalla */
+    .tsem{border-collapse:separate;border-spacing:0;width:100%;min-width:1060px;table-layout:fixed;}
+    .tsem th,.tsem td{border-right:1px solid var(--bd);border-bottom:1px solid var(--bd);vertical-align:top;}
+    .tsem thead th{position:sticky;top:0;z-index:3;background:var(--sf2);padding:8px 6px;font-size:12px;font-weight:800;color:var(--tb);text-align:center;}
+    .tsem thead th small{display:block;font-size:11px;font-weight:600;color:var(--td);}
+    .tsem thead th.hoy{background:var(--amber);color:#fff;} .tsem thead th.hoy small{color:#fff;opacity:.9;}
+    .tsem .tsem-nom{position:sticky;left:0;z-index:2;background:var(--sf);width:116px;padding:10px 8px;text-align:left;font-size:13px;font-weight:800;color:var(--tb);}
+    .tsem thead .tsem-nom{z-index:4;background:var(--sf2);}
+    .tsem .tsem-nom small{display:block;font-size:11px;font-weight:600;color:var(--td);margin-top:2px;}
+    .tsem td.tsem-c{padding:5px;height:92px;position:relative;transition:background .12s;}
+    .tsem td.tsem-c.hoy{background:rgba(37,99,235,.045);}
+    .tsem td.tsem-c.bandeja{background:var(--sf2);}
+    .tsem td.tsem-c.sobre{background:var(--amber-d);box-shadow:inset 0 0 0 2px var(--amber);}
+    .tsem-card{display:flex;gap:6px;align-items:flex-start;background:var(--sf);border:1px solid var(--bd);border-left:4px solid var(--amber);border-radius:8px;padding:5px 6px;margin-bottom:5px;cursor:grab;box-shadow:0 1px 2px rgba(15,23,42,.06);}
+    .tsem-card:active{cursor:grabbing;} .tsem-card.arrastra{opacity:.35;}
+    .tsem-card.hecha{opacity:.55;} .tsem-card.hecha .tsem-tit{text-decoration:line-through;}
+    .tsem-ck{width:17px;height:17px;border-radius:5px;flex-shrink:0;margin-top:1px;border:2px solid var(--bd2);color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;cursor:pointer;}
+    .tsem-card.hecha .tsem-ck{background:var(--green);border-color:var(--green);}
+    .tsem-tit{font-size:12.5px;font-weight:700;color:var(--tb);line-height:1.25;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;}
+    .tsem-meta{font-size:10.5px;color:var(--td);margin-top:2px;line-height:1.3;}
+    .tsem-add{display:block;width:100%;border:1px dashed var(--bd2);background:transparent;color:var(--td);border-radius:8px;font-size:13px;line-height:1;padding:4px 0;cursor:pointer;opacity:.45;}
+    .tsem-add:hover{opacity:1;color:var(--amber);border-color:var(--amber);}
+    .tsem-ley{display:flex;gap:12px;flex-wrap:wrap;margin:10px 2px 0;font-size:12px;color:var(--td);}
+    .tsem-ley i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;}
     /* Modal */
     .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px;}
     .modal{background:var(--sf);width:100%;max-width:520px;max-height:90vh;overflow-y:auto;border:1px solid var(--bd);border-radius:18px;padding:22px;}
@@ -802,7 +828,7 @@ const db = {
   },
   async saveRepuesto(r){
     if(DEMO_MODE){ DEMO.repuestos=DEMO.repuestos||[]; if(r.id&&DEMO.repuestos.some(x=>x.id===r.id)){DEMO.repuestos=DEMO.repuestos.map(x=>x.id===r.id?{...x,...r}:x);} else {DEMO.repuestos.push({...r,id:r.id||uid(),activo:true});} return; }
-    const row={nombre:r.nombre,categoria:r.categoria||null,unidad:r.unidad||'unidad',costo:Number(r.costo)||0,stock:Number(r.stock)||0,stock_minimo:Number(r.stock_minimo)||0,activo:r.activo!==false};
+    const row={nombre:r.nombre,categoria:r.categoria||null,unidad:r.unidad||'unidad',costo:Number(r.costo)||0,stock:Number(r.stock)||0,stock_usado:Number(r.stock_usado)||0,stock_minimo:Number(r.stock_minimo)||0,activo:r.activo!==false};
     if(r.id){ const {error}=await sb.from('repuestos').update(row).eq('id',r.id); if(error) throw error; }
     else { const {error}=await sb.from('repuestos').insert(row); if(error) throw error; }
   },
@@ -810,10 +836,12 @@ const db = {
     if(DEMO_MODE){ DEMO.repuestos=(DEMO.repuestos||[]).filter(x=>x.id!==id); return; }
     const {error}=await sb.from('repuestos').update({activo:false}).eq('id',id); if(error) throw error;
   },
-  async cargarRepuesto(id, cantidad){   // entrada/compra: suma al stock
-    if(DEMO_MODE){ const r=(DEMO.repuestos||[]).find(x=>x.id===id); if(r) r.stock=(Number(r.stock)||0)+(Number(cantidad)||0); return; }
-    const {data,error}=await sb.from('repuestos').select('stock').eq('id',id).single(); if(error) throw error;
-    const {error:e2}=await sb.from('repuestos').update({stock:(Number(data.stock)||0)+(Number(cantidad)||0)}).eq('id',id); if(e2) throw e2;
+  // entrada: suma al stock. `stock` = unidades NUEVAS (las que se valorizan); `stock_usado` = unidades USADAS (sin valor)
+  async cargarRepuesto(id, cantidad, condicion){
+    const col=condicion==='usado'?'stock_usado':'stock';
+    if(DEMO_MODE){ const r=(DEMO.repuestos||[]).find(x=>x.id===id); if(r) r[col]=(Number(r[col])||0)+(Number(cantidad)||0); return; }
+    const {data,error}=await sb.from('repuestos').select(col).eq('id',id).single(); if(error) throw error;
+    const {error:e2}=await sb.from('repuestos').update({[col]:(Number(data[col])||0)+(Number(cantidad)||0)}).eq('id',id); if(e2) throw e2;
   },
   // ---- SOLICITUDES DE REPUESTOS ----
   async listSolicitudes(f={}){
@@ -1259,6 +1287,13 @@ const db = {
     if(DEMO_MODE){ const t=(DEMO.tareas||[]).find(x=>x.id===id); if(t) Object.assign(t,row); return; }
     const {error}=await sb.from('tareas').update(row).eq('id',id); if(error) throw error;
   },
+  // Ajustar una tarea ya creada (mover de día, cambiar de persona, editar el texto o los pasos)
+  async updateTarea(id, campos){
+    const row={}; ['titulo','descripcion','sede','asignado_a','asignado_rol','fecha_limite','prioridad','pasos','estado','completado_at']
+      .forEach(k=>{ if(Object.prototype.hasOwnProperty.call(campos,k)) row[k]=campos[k]; });
+    if(DEMO_MODE){ const t=(DEMO.tareas||[]).find(x=>x.id===id); if(t) Object.assign(t,row); return; }
+    const {error}=await sb.from('tareas').update(row).eq('id',id); if(error) throw error;
+  },
   async deleteTarea(id){
     if(DEMO_MODE){ DEMO.tareas=(DEMO.tareas||[]).filter(x=>x.id!==id); return; }
     const {error}=await sb.from('tareas').delete().eq('id',id); if(error) throw error;
@@ -1268,11 +1303,11 @@ const db = {
     const {error}=await sb.from('tareas').delete().eq('grupo_id',grupoId); if(error) throw error;
   },
   // ---- RECAUDO / TESORERÍA ----
-  async recLiqPendientes(sede){
+  async recLiqPendientes(sede, estricto){   // estricto: si la consulta falla, lanza el error en vez de devolver vacío
     if(DEMO_MODE) return [];
     let q=sb.from('recaudo_liquidaciones').select('*').eq('estado','pendiente').order('created_at',{ascending:false}).limit(500);
     if(sede) q=q.eq('sede',sede);
-    const {data,error}=await q; if(error) return []; return data||[];
+    const {data,error}=await q; if(error){ if(estricto) throw error; return []; } return data||[];
   },
   async deleteLiquidacion(id){
     if(DEMO_MODE) return;
@@ -1318,11 +1353,11 @@ const db = {
     const {data,error}=await sb.rpc('cerrar_ciclo',{p_ciclo:p.ciclo, p_liquidaciones:p.liquidaciones||[], p_maquinas:p.maquinas||[], p_gastos:p.gastos||[], p_reparto:p.reparto||{}});
     if(error) throw error; return data;
   },
-  async recCiclos(f={}){
+  async recCiclos(f={}, estricto){
     if(DEMO_MODE) return [];
     let q=sb.from('recaudo_ciclos').select('*').order('fecha',{ascending:false}).order('created_at',{ascending:false}).limit(300);
     if(f.sede) q=q.eq('sede',f.sede);
-    const {data,error}=await q; if(error) return []; return data||[];
+    const {data,error}=await q; if(error){ if(estricto) throw error; return []; } return data||[];
   },
   async recCicloDetalle(id){
     if(DEMO_MODE) return {liquidaciones:[],maquinas:[],gastos:[]};
@@ -6709,7 +6744,7 @@ function Inventario({showToast, admin, onVerFaltantes}){
           </div>
           <button className="btn btn-ghost" style={{alignSelf:"flex-end"}} onClick={()=>cargarValor(valorSede)}>🔄 Actualizar</button>
         </div>
-        <div className="muted" style={{marginBottom:12}}>Valor = costo × stock real. Insumos y repuestos son centrales (un solo stock); el producto terminado se suma {valorSede?("solo de "+valorSede):"de todas las sedes"}.</div>
+        <div className="muted" style={{marginBottom:12}}>Valor = costo × stock real. De los repuestos solo cuentan las unidades nuevas (las usadas no se valorizan). Insumos y repuestos son centrales (un solo stock); el producto terminado se suma {valorSede?("solo de "+valorSede):"de todas las sedes"}.</div>
         {d===null ? <div className="empty">Calculando…</div> : (
           <div>
             <div className="card" style={{marginBottom:12,background:"var(--amber-d)",border:"1px solid rgba(37,99,235,.3)",display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8}}>
@@ -10824,7 +10859,9 @@ function Mantenimiento({showToast, quien}){
   const addRepUsado=()=>setRepsUsados(a=>[...a,{key:uid(),repuesto_id:"",nombre:"",cantidad:1,valor_unit:0,condicion:'nuevo'}]);
   const setRepUsado=(k,patch)=>setRepsUsados(a=>a.map(l=>l.key===k?{...l,...patch}:l));
   const delRepUsado=(k)=>setRepsUsados(a=>a.filter(l=>l.key!==k));
-  const pickRepuesto=(k,id)=>{ const r=repuestos.find(x=>x.id===id); setRepUsado(k,{repuesto_id:id, nombre:r?r.nombre:"", valor_unit:r?(Number(r.costo)||0):0}); };
+  const pickRepuesto=(k,id)=>{ const r=repuestos.find(x=>x.id===id), l=repsUsados.find(x=>x.key===k)||{}; setRepUsado(k,{repuesto_id:id, nombre:r?r.nombre:"", valor_unit:(r&&l.condicion!=='usado')?(Number(r.costo)||0):0}); };
+  // Nuevo / Usado: el usado sale del stock de usados y entra sin valor (se puede escribir otro valor si hace falta)
+  const setCondRep=(l,c)=>{ const r=repuestos.find(x=>x.id===l.repuesto_id); setRepUsado(l.key, r ? {condicion:c, valor_unit:c==='usado'?0:(Number(r.costo)||0)} : {condicion:c}); };
   const costoReps=repsUsados.reduce((a,l)=>a+(Number(l.cantidad)||0)*(Number(l.valor_unit)||0),0);
   const costoTotalRep=costoReps+(Number(manoObra)||0);
 
@@ -11199,7 +11236,7 @@ function Mantenimiento({showToast, quien}){
                 <div style={{display:"flex",gap:8,alignItems:"center",marginBottom:6}}>
                   <select className="select" style={{margin:0,flex:1}} value={l.repuesto_id} onChange={e=>pickRepuesto(l.key,e.target.value)}>
                     <option value="">— Otro (escribir) —</option>
-                    {repuestos.map(r=><option key={r.id} value={r.id}>{r.nombre} (stock {Number(r.stock)||0})</option>)}
+                    {repuestos.map(r=><option key={r.id} value={r.id}>{r.nombre} ({Number(r.stock_usado)>0 ? ("nuevos "+(Number(r.stock)||0)+" · usados "+Number(r.stock_usado)) : ("stock "+(Number(r.stock)||0))})</option>)}
                   </select>
                   <button className="btn btn-ghost btn-sm" onClick={()=>delRepUsado(l.key)}>✕</button>
                 </div>
@@ -11209,8 +11246,8 @@ function Mantenimiento({showToast, quien}){
                   <div style={{flex:"1 1 100px"}}><label className="label" style={{fontSize:11}}>Valor unit.</label><input className="input" style={{margin:0}} type="number" value={l.valor_unit} onChange={e=>setRepUsado(l.key,{valor_unit:e.target.value})}/></div>
                   <div style={{flex:"1 1 130px"}}><label className="label" style={{fontSize:11}}>Condición</label>
                     <div style={{display:"flex",gap:6}}>
-                      <button className={"btn btn-sm "+(l.condicion==='nuevo'?'btn-amber':'btn-ghost')} onClick={()=>setRepUsado(l.key,{condicion:'nuevo'})}>Nuevo</button>
-                      <button className={"btn btn-sm "+(l.condicion==='usado'?'btn-amber':'btn-ghost')} onClick={()=>setRepUsado(l.key,{condicion:'usado'})}>Usado</button>
+                      <button className={"btn btn-sm "+(l.condicion==='nuevo'?'btn-amber':'btn-ghost')} onClick={()=>setCondRep(l,'nuevo')}>Nuevo</button>
+                      <button className={"btn btn-sm "+(l.condicion==='usado'?'btn-amber':'btn-ghost')} onClick={()=>setCondRep(l,'usado')}>Usado</button>
                     </div>
                   </div>
                 </div>
@@ -12480,6 +12517,24 @@ function AbonosQR({showToast, quien, rol}){
   );
 }
 
+// ============================================================
+// RECAUDO — AUTOGUARDADO (2026-12-21)
+//   Todo lo que el tesorero va haciendo en un ciclo (liquidaciones importadas, efectivo contado, contadores,
+//   conteo, gastos, reparto) se guarda solo en ESTE equipo cada vez que cambia algo: un borrador por sede.
+//   Si se recarga la página, se cambia de menú, se cierra el navegador o se sale, el ciclo se retoma donde iba.
+//   Al retomar se vuelven a leer del servidor las liquidaciones pendientes, los contadores y los saldos,
+//   y se conserva lo que el tesorero escribió. El borrador se borra al cerrar el ciclo o al descartarlo.
+// ============================================================
+const REC_BORR_KEY='pz_recaudo_borradores_v1';
+const REC_PASOS=['liquidaciones','maquinas','conteo','gastos','reparto','resumen'];
+const REC_PASO_LBL={liquidaciones:'Liquidaciones',maquinas:'Máquinas',conteo:'Conteo físico',gastos:'Gastos',reparto:'Reparto',resumen:'Cierre'};
+const recBorrLeer=()=>{ try{ const o=JSON.parse(localStorage.getItem(REC_BORR_KEY)||'{}'); return (o&&typeof o==='object'&&!Array.isArray(o))?o:{}; }catch(e){ return {}; } };
+const recBorrGuardar=d=>{ try{ const o=recBorrLeer(); o[d.sede]=d; localStorage.setItem(REC_BORR_KEY,JSON.stringify(o)); return true; }catch(e){ return false; } };
+const recBorrQuitar=sede=>{ try{ const o=recBorrLeer(); delete o[sede]; localStorage.setItem(REC_BORR_KEY,JSON.stringify(o)); }catch(e){} };
+const recBorrCuando=iso=>{ if(!iso) return ""; const d=new Date(iso), h=d.toLocaleTimeString('es-CO',{hour:'numeric',minute:'2-digit'});
+  const dia=fLocalDia(d), hoy=fLocalDia(new Date()), ay=new Date(); ay.setDate(ay.getDate()-1);
+  return dia===hoy ? ("hoy a las "+h) : dia===fLocalDia(ay) ? ("ayer a las "+h) : ("el "+dia+" a las "+h); };
+
 function Recaudo({showToast, quien, rol, descTok}){
   const [paso,setPaso]=useState('inicio');   // inicio|liquidaciones|maquinas|conteo|gastos|reparto|resumen|historial
   const [sedes,setSedes]=useState([]);
@@ -12499,6 +12554,86 @@ function Recaudo({showToast, quien, rol, descTok}){
   const [manual,setManual]=useState(null);    // liquidación manual en edición
   const [histo,setHisto]=useState(null);
   const [detalle,setDetalle]=useState(null);
+  // ---- autoguardado del ciclo en curso ----
+  const [activo,setActivo]=useState(false);            // hay un ciclo abierto en pantalla (iniciado o retomado, sin cerrar)
+  const [ultPaso,setUltPaso]=useState('liquidaciones');// último paso del ciclo (para volver de Abonos, Historial, etc.)
+  const [ultCierre,setUltCierre]=useState(undefined);  // id del último cierre de la sede al iniciar (undefined = no se supo)
+  const [iniciadoAt,setIniciadoAt]=useState(null);
+  const [guardadoAt,setGuardadoAt]=useState(null);
+  const [guardFalla,setGuardFalla]=useState(false);    // el navegador no dejó guardar (sin espacio o modo privado)
+  const [avisoBorr,setAvisoBorr]=useState(null);       // aviso al retomar (liquidaciones que ya no están pendientes)
+  const [borrs,setBorrs]=useState(()=>recBorrLeer());  // borradores guardados en este equipo, por sede
+  const borrRef=React.useRef(null);
+
+  useEffect(()=>{ if(REC_PASOS.includes(paso)) setUltPaso(paso); },[paso]);
+  // guarda el borrador cada vez que cambia algo del ciclo (con una pausa corta para no escribir en cada tecla)
+  useEffect(()=>{
+    if(!activo || !sede) return;
+    const d={v:1, sede, tesorero, paso:REC_PASOS.includes(paso)?paso:ultPaso, iniciado:iniciadoAt, guardado:new Date().toISOString(),
+      pend, impSel, liqs, maquinas, conteo, gastos, saldosPrev, devBle, reparto, manual};
+    if(ultCierre!==undefined) d.ultCierre=ultCierre;
+    borrRef.current=d;
+    const t=setTimeout(()=>{ const ok=recBorrGuardar(d); setGuardFalla(!ok); if(ok) setGuardadoAt(d.guardado); },400);
+    return ()=>clearTimeout(t);
+  },[activo,paso,ultPaso,sede,tesorero,pend,impSel,liqs,maquinas,conteo,gastos,saldosPrev,devBle,reparto,manual,ultCierre,iniciadoAt]);
+  // lo último que se escribió se guarda también al salir de la pantalla, cambiar de menú o cerrar la pestaña
+  useEffect(()=>{
+    const ya=()=>{ if(borrRef.current) recBorrGuardar(borrRef.current); };
+    window.addEventListener('pagehide',ya); window.addEventListener('beforeunload',ya);
+    const vis=()=>{ if(document.visibilityState==='hidden') ya(); }; document.addEventListener('visibilitychange',vis);
+    return ()=>{ window.removeEventListener('pagehide',ya); window.removeEventListener('beforeunload',ya); document.removeEventListener('visibilitychange',vis); ya(); };
+  },[]);
+  const soltarBorrador=()=>{ borrRef.current=null; setActivo(false); setGuardadoAt(null); setAvisoBorr(null); };
+  // Guardar y salir: el ciclo queda guardado y se puede retomar después (o atender otra sede mientras tanto)
+  const pausar=()=>{ if(borrRef.current) recBorrGuardar(borrRef.current); soltarBorrador(); setBorrs(recBorrLeer()); setPaso('inicio'); setSede(""); setTesorero(""); showToast("Recaudo guardado. Lo retomas cuando quieras.","ok"); };
+  const descartar=(d)=>{ if(!confirm("¿Descartar el recaudo sin terminar de "+d.sede+"?\n\nSe borra lo que se había digitado ("+((d.liqs||[]).length)+" liquidaciones). No se puede deshacer.")) return;
+    recBorrQuitar(d.sede); setBorrs(recBorrLeer()); showToast("Borrador descartado","ok"); };
+  // Retomar un borrador: se vuelve a leer del servidor lo que pudo cambiar y se conserva lo digitado
+  const continuar=async(d)=>{
+    setBusy(true);
+    try{
+      let p=null,m=null,s=null,cs=null,fresco=true;
+      try{ [p,m,s,cs]=await Promise.all([db.recLiqPendientes(d.sede,true), db.recMaquinas(d.sede), db.recSaldos(d.sede), db.recCiclos({sede:d.sede},true)]); }
+      catch(e){ fresco=false; }
+      let liqsN=d.liqs||[], pendN=d.pend||[], maqN=d.maquinas||[], prev=d.saldosPrev||{}, dev=d.devBle||{rows:[],desde:null}, fuera=[];
+      if(fresco){
+        const ult=(cs||[]).find(c=>c.estado==='cerrado'); const ultId=ult?ult.id:null;
+        if(Object.prototype.hasOwnProperty.call(d,'ultCierre') && (d.ultCierre||null)!==ultId){
+          alert("Este recaudo guardado de "+d.sede+" ya no se puede continuar: la sede tuvo otro cierre después ("+(ult?(ult.fecha+" · "+(ult.tesorero||"")):"")+").\n\nDescártalo e inicia un ciclo nuevo.");
+          return;
+        }
+        // liquidaciones importadas: se refrescan con lo que hoy dice el servidor (QR verificado, correcciones del cajero)
+        const porId={}; (p||[]).forEach(x=>{ porId[x.id]=x; });
+        liqsN=[]; (d.liqs||[]).forEach(l=>{
+          if(!l.id){ liqsN.push(l); return; }                       // liquidación manual: tal cual
+          const x=porId[l.id]; if(!x){ fuera.push(l); return; }     // ya no está pendiente (anulada o corregida)
+          liqsN.push({...l, operador:x.operador, num_recibo:x.num_recibo, tokens_base:x.tokens_base, tokens_vendidos:x.tokens_vendidos, dev_tokens:x.dev_tokens,
+            tokens_membresia:x.tokens_membresia, tokens_restantes:x.tokens_restantes, valor:x.valor, qr:x.qr, qr_verificado:x.qr_verificado, qr_sin_verificar:x.qr_sin_verificar,
+            devoluciones:x.devoluciones, efectivo:x.efectivo, observaciones:x.observaciones||""}); });
+        const dentro={}; liqsN.forEach(l=>{ if(l.id) dentro[l.id]=1; });
+        pendN=(p||[]).filter(x=>!dentro[x.id]);
+        // máquinas: los contadores anteriores vienen del servidor; lo digitado se conserva
+        const byName={}; (m||[]).forEach(x=>byName[x.nombre]=x); const dig={}; (d.maquinas||[]).forEach(x=>dig[x.nombre]=x);
+        const nombres=(m&&m.length)?m.map(x=>x.nombre):((d.maquinas||[]).length?(d.maquinas||[]).map(x=>x.nombre):MAQ_DEFAULT);
+        maqN=nombres.map(nm=>{ const g=dig[nm]||{}; return {nombre:nm,
+          gen_anterior:byName[nm]?(Number(byName[nm].gen_actual)||0):(Number(g.gen_anterior)||0),
+          gen_token_anterior:byName[nm]?(Number(byName[nm].gen_token_actual)||0):(Number(g.gen_token_anterior)||0),
+          gen_actual:g.gen_actual!=null?g.gen_actual:"", gen_token_actual:g.gen_token_actual!=null?g.gen_token_actual:"", token_dia:g.token_dia!=null?g.token_dia:"", mone_dia:g.mone_dia!=null?g.mone_dia:""}; });
+        prev={}; (s||[]).forEach(x=>prev[x.operador]=Number(x.saldo)||0);
+        try{ const desdeISO=ult?(ult.created_at||new Date(ult.fecha+'T23:59:59').toISOString()):new Date('2026-11-01T00:00:00').toISOString();
+          const rows=(await db.listDevolucionesBLE(desdeISO,new Date(Date.now()+60000).toISOString())).filter(r=>r.estado==='aplicado' && r.sede===d.sede);
+          dev={rows,desde:desdeISO}; }catch(e){}
+      }
+      const sel={}; pendN.forEach(x=>{ if((d.impSel||{})[x.id]) sel[x.id]=true; });
+      setSede(d.sede); setTesorero(d.tesorero||""); setPend(pendN); setImpSel(sel); setLiqs(liqsN); setMaquinas(maqN);
+      setConteo(d.conteo||{tokens_fisicos:"",efectivo_total_monedas:""}); setGastos(d.gastos||[]); setSaldosPrev(prev); setDevBle(dev);
+      setReparto(d.reparto||{modo:'operadores',baseRecogida:"",baseNueva:"",ajusteTokens:"",ajusteMotivo:""}); setManual(d.manual||null);
+      setUltCierre(Object.prototype.hasOwnProperty.call(d,'ultCierre')?d.ultCierre:undefined); setIniciadoAt(d.iniciado||null); setGuardadoAt(d.guardado||null);
+      setAvisoBorr(fuera.length ? ("Al retomar, "+fuera.length+(fuera.length===1?" liquidación ya no estaba pendiente y se quitó":" liquidaciones ya no estaban pendientes y se quitaron")+" (anulada o corregida por el cajero): "+fuera.map(l=>(l.num_recibo||"recibo")+" de "+l.operador).join(", ")+". Revisa si hay una nueva para importar.") : null);
+      setActivo(true); setPaso(REC_PASOS.includes(d.paso)?d.paso:'liquidaciones');
+      showToast(fresco?"Recaudo retomado donde iba ✓":"Recaudo retomado, pero sin conexión no pude actualizar las liquidaciones",fresco?"ok":"err");
+    }catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); }
+  };
 
   useEffect(()=>{ Promise.all([db.listSedes(),db.listEmpleados()]).then(([s,e])=>{ setSedes(s); setEmps(e); }).catch(()=>{}); },[]);
   // los supervisores hacen de tesoreros
@@ -12512,12 +12647,13 @@ function Recaudo({showToast, quien, rol, descTok}){
 
   const iniciar=async()=>{
     if(!sede||!tesorero){ showToast("Elige sede y tesorero","err"); return; }
+    if(recBorrLeer()[sede]){ setBorrs(recBorrLeer()); showToast("Ya hay un recaudo sin terminar de "+sede+": continúalo o descártalo (arriba)","err"); return; }
     setBusy(true);
     try{
       const [p,m,s]=await Promise.all([db.recLiqPendientes(sede), db.recMaquinas(sede), db.recSaldos(sede)]);
-      setPend(p); setImpSel({});
+      setPend(p); setImpSel({}); setUltCierre(undefined); setAvisoBorr(null); setManual(null);
       // devoluciones por Bluetooth desde el último cierre de la sede (no mueven tokens; solo control)
-      try{ const cs=await db.recCiclos({sede}); const ult=(cs||[]).find(c=>c.estado==='cerrado');
+      try{ const cs=await db.recCiclos({sede},true); const ult=(cs||[]).find(c=>c.estado==='cerrado'); setUltCierre(ult?ult.id:null);
         const desdeISO=ult?(ult.created_at||new Date(ult.fecha+'T23:59:59').toISOString()):new Date('2026-11-01T00:00:00').toISOString();
         const rows=(await db.listDevolucionesBLE(desdeISO,new Date(Date.now()+60000).toISOString())).filter(r=>r.estado==='aplicado' && r.sede===sede);
         setDevBle({rows,desde:desdeISO}); }catch(e){ setDevBle({rows:[],desde:null}); }
@@ -12530,6 +12666,7 @@ function Recaudo({showToast, quien, rol, descTok}){
         gen_actual:"", gen_token_actual:"", token_dia:"", mone_dia:""})));
       setLiqs([]); setGastos([]); setConteo({tokens_fisicos:"",efectivo_total_monedas:""});
       setReparto({modo:'operadores',baseRecogida:"",baseNueva:String(baseConfigurada),ajusteTokens:"",ajusteMotivo:""});
+      setIniciadoAt(new Date().toISOString()); setGuardadoAt(null); setActivo(true);
       setPaso('liquidaciones');
     }catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); }
   };
@@ -12698,6 +12835,7 @@ function Recaudo({showToast, quien, rol, descTok}){
         producido:(Number(m.gen_actual)||0)-m.gen_anterior, producido_tokens:(Number(m.gen_token_actual)||0)-m.gen_token_anterior,
         token_dia:Number(m.token_dia)||0, mone_dia:Number(m.mone_dia)||0 }));
       const cicloId=await db.cerrarCiclo({ ciclo, liquidaciones, maquinas:maqs, gastos:gastos.filter(g=>g.concepto||g.monto), reparto:repObj });
+      recBorrQuitar(sede); soltarBorrador(); setBorrs(recBorrLeer());
       if(repObj.descuentos.length){
         try{ await db.guardarDescuentos(repObj.descuentos.map(d=>({ciclo_id:cicloId||null, sede, operador:d.operador, valor:d.valor, motivo:d.motivo, fecha:ciclo.fecha, quincena:quincenaDe(ciclo.fecha), tesorero, concepto:d.concepto, detalle:d.detalle}))); }
         catch(e){ showToast("Ciclo cerrado, pero no se guardaron los descuentos para nómina: "+(e.message||e),"err"); }
@@ -12950,7 +13088,7 @@ function Recaudo({showToast, quien, rol, descTok}){
         {!sub && rol==='admin' && <button className="btn btn-ghost btn-sm" onClick={abrirFrConfig}>🏭 Franquicias</button>}
         {!sub && paso==='fr' && <button className="btn btn-ghost btn-sm" onClick={verFrHistorial}>📚 Historial</button>}
         {!sub && paso!=='fr' && <button className="btn btn-ghost btn-sm" onClick={verHistorial}>📚 Historial</button>}
-        {sub && <button className="btn btn-ghost btn-sm" onClick={()=>setPaso(esFranquicia?'fr':'inicio')}>← Volver</button>}
+        {sub && <button className="btn btn-ghost btn-sm" onClick={()=>setPaso(activo?ultPaso:(esFranquicia?'fr':'inicio'))}>{activo?"← Volver al recaudo":"← Volver"}</button>}
       </div>
       );})()}
 
@@ -12958,6 +13096,19 @@ function Recaudo({showToast, quien, rol, descTok}){
       {paso==='descuentos' && <DescuentosCentral token={descTok} quien={quien} showToast={showToast} sedes={sedes}/>}
 
       {/* INICIO */}
+      {paso==='inicio' && Object.values(borrs).filter(d=>d&&d.sede).sort((a,b)=>String(b.guardado||"").localeCompare(String(a.guardado||""))).map(d=>(
+        <div key={d.sede} className="card" style={{maxWidth:460,marginBottom:12,background:"var(--amber-d)",border:"1px solid rgba(37,99,235,.35)"}}>
+          <div className="card-t" style={{color:"var(--amber)"}}>⏸ Recaudo sin terminar — {d.sede}</div>
+          <div style={{fontSize:13,marginBottom:10,lineHeight:1.5}}>
+            Tesorero <b>{d.tesorero||"—"}</b> · iba en <b>{REC_PASO_LBL[d.paso]||"Liquidaciones"}</b> · {(d.liqs||[]).length} {(d.liqs||[]).length===1?"liquidación":"liquidaciones"}
+            <div className="muted">Guardado {recBorrCuando(d.guardado)} en este equipo</div>
+          </div>
+          <div style={{display:"flex",gap:8}}>
+            <button className="btn btn-amber" style={{flex:1}} disabled={busy} onClick={()=>continuar(d)}>{busy?"Cargando…":"Continuar →"}</button>
+            <button className="btn btn-ghost" disabled={busy} onClick={()=>descartar(d)}>Descartar</button>
+          </div>
+        </div>
+      ))}
       {paso==='inicio' && (
         <div className="card" style={{maxWidth:460}}>
           <div className="card-t">Iniciar ciclo de recaudo</div>
@@ -12986,7 +13137,14 @@ function Recaudo({showToast, quien, rol, descTok}){
         <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:14}}>
           {PASOS.map((p,i)=>(<div key={p[0]} onClick={()=>setPaso(p[0])} style={{cursor:"pointer",padding:"6px 12px",borderRadius:20,fontSize:12,fontWeight:700,background:i===idxPaso?"var(--amber)":"var(--sf2)",color:i===idxPaso?"#fff":(i<idxPaso?"var(--green)":"var(--td)")}}>{i<idxPaso?"✓ ":""}{p[1]}</div>))}
         </div>
-        <div className="muted" style={{marginBottom:10}}>{sede} · Tesorero {tesorero}</div>
+        <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:10}}>
+          <div className="muted">{sede} · Tesorero {tesorero}</div>
+          {activo && (guardFalla
+            ? <span style={{fontSize:12,fontWeight:700,color:"var(--red)"}}>⚠ Este navegador no está dejando guardar el avance</span>
+            : <span className="muted" style={{fontSize:12}}>💾 {guardadoAt?("Guardado solo · "+new Date(guardadoAt).toLocaleTimeString('es-CO',{hour:'numeric',minute:'2-digit'})):"Se guarda solo"}</span>)}
+          {activo && <button className="btn btn-ghost btn-sm" style={{marginLeft:"auto"}} onClick={pausar} title="El recaudo queda guardado y lo retomas después">⏸ Guardar y salir</button>}
+        </div>
+        {avisoBorr && <div className="card" style={{marginBottom:10,background:"var(--red-d,#fee2e2)",border:"1px solid var(--red)",fontSize:13}}>⚠ {avisoBorr} <button className="btn btn-ghost btn-sm" style={{marginLeft:8}} onClick={()=>setAvisoBorr(null)}>Entendido</button></div>}
 
         {/* LIQUIDACIONES */}
         {paso==='liquidaciones' && (<div>
@@ -14018,6 +14176,7 @@ function Repuestos({showToast, quien, rol}){
   const [editing,setEditing]=useState(null);    // repuesto en edición (admin)
   const [cargar,setCargar]=useState(null);       // {repuesto} para sumar stock (admin)
   const [cargarCant,setCargarCant]=useState("");
+  const [cargarCond,setCargarCond]=useState("nuevo");   // lo que entra es nuevo o usado
   const [nuevaSol,setNuevaSol]=useState(null);   // modal nueva solicitud
 
   const loadReps=()=>db.listRepuestos().then(setReps).catch(()=>setReps([]));
@@ -14025,8 +14184,11 @@ function Repuestos({showToast, quien, rol}){
   useEffect(()=>{ loadReps(); loadSols(); db.listSedes().then(setSedes).catch(()=>{}); },[]);
 
   const all=reps||[];
+  // Solo se valorizan las unidades NUEVAS (stock); las usadas (stock_usado) se cuentan pero no valen en el inventario
   const valorTotal=all.reduce((a,r)=>a+(Number(r.stock)||0)*(Number(r.costo)||0),0);
-  const bajos=all.filter(r=>Number(r.stock)<=Number(r.stock_minimo)&&Number(r.stock_minimo)>0);
+  const usadosTotal=all.reduce((a,r)=>a+(Number(r.stock_usado)||0),0);
+  const hay=r=>(Number(r.stock)||0)+(Number(r.stock_usado)||0);     // lo que hay para usar: nuevos + usados
+  const bajos=all.filter(r=>hay(r)<=Number(r.stock_minimo)&&Number(r.stock_minimo)>0);
   const solPend=sols.filter(s=>s.estado==='pendiente').length;
 
   const guardarRep=async()=>{
@@ -14035,7 +14197,7 @@ function Repuestos({showToast, quien, rol}){
     catch(e){ showToast(""+(e.message||e),"err"); }
   };
   const borrarRep=async(r)=>{ if(!confirm("¿Quitar \""+r.nombre+"\" del inventario?")) return; try{ await db.deleteRepuesto(r.id); loadReps(); }catch(e){ showToast(""+(e.message||e),"err"); } };
-  const hacerCargar=async()=>{ const c=Number(cargarCant)||0; if(c<=0){ setCargar(null); return; } try{ await db.cargarRepuesto(cargar.repuesto.id,c); setCargar(null); setCargarCant(""); loadReps(); showToast("Stock cargado","ok"); }catch(e){ showToast(""+(e.message||e),"err"); } };
+  const hacerCargar=async()=>{ const c=Number(cargarCant)||0; if(c<=0){ setCargar(null); return; } try{ await db.cargarRepuesto(cargar.repuesto.id,c,cargarCond); setCargar(null); setCargarCant(""); loadReps(); showToast(cargarCond==='usado'?"Usados cargados":"Stock cargado","ok"); }catch(e){ showToast(""+(e.message||e),"err"); } };
 
   // ---- nueva solicitud ----
   const abrirSol=()=>{ const s0=(sedes.find(x=>!x.es_bodega)||sedes[0]||{}).nombre||""; setNuevaSol({sede:s0,nota:"",lineas:[{key:uid(),repuesto_id:"",nombre:"",cantidad:1}]}); };
@@ -14069,25 +14231,27 @@ function Repuestos({showToast, quien, rol}){
       {sub==='inventario' && (<div>
         <div className="cards" style={{display:"flex",gap:12,flexWrap:"wrap",marginBottom:14}}>
           <div className="card" style={{flex:"1 1 160px"}}><div className="muted">Tipos de repuesto</div><div style={{fontSize:24,fontWeight:800}}>{all.length}</div></div>
-          <div className="card" style={{flex:"1 1 160px"}}><div className="muted">Valor del inventario</div><div style={{fontSize:24,fontWeight:800,color:"var(--green)"}}>{money(valorTotal)}</div></div>
+          <div className="card" style={{flex:"1 1 160px"}}><div className="muted">Valor del inventario</div><div style={{fontSize:24,fontWeight:800,color:"var(--green)"}}>{money(valorTotal)}</div><div className="muted" style={{fontSize:11}}>solo repuestos nuevos</div></div>
+          <div className="card" style={{flex:"1 1 160px"}}><div className="muted">Unidades usadas</div><div style={{fontSize:24,fontWeight:800}}>{usadosTotal}</div><div className="muted" style={{fontSize:11}}>no se valorizan</div></div>
           <div className="card" style={{flex:"1 1 160px"}}><div className="muted">Stock bajo</div><div style={{fontSize:24,fontWeight:800,color:bajos.length?"var(--red)":"var(--green)"}}>{bajos.length}</div></div>
         </div>
-        {esAdmin && <div className="toolbar"><button className="btn btn-amber btn-sm" style={{marginLeft:"auto"}} onClick={()=>setEditing({nombre:"",categoria:"",unidad:"unidad",costo:0,stock:0,stock_minimo:0})}>＋ Nuevo repuesto</button></div>}
+        {esAdmin && <div className="toolbar"><button className="btn btn-amber btn-sm" style={{marginLeft:"auto"}} onClick={()=>setEditing({nombre:"",categoria:"",unidad:"unidad",costo:"",stock:"",stock_usado:"",stock_minimo:""})}>＋ Nuevo repuesto</button></div>}
         {reps===null ? <div className="empty">Cargando…</div> : (
           <div className="card" style={{padding:0,overflowX:"auto"}}>
             <table className="tbl">
-              <thead><tr><th>Repuesto</th><th>Categoría</th><th>Stock</th><th>Costo unit.</th><th>Valor</th>{esAdmin&&<th></th>}</tr></thead>
+              <thead><tr><th>Repuesto</th><th>Categoría</th><th>Nuevos</th><th>Usados</th><th>Costo unit.</th><th title="Solo las unidades nuevas">Valor</th>{esAdmin&&<th></th>}</tr></thead>
               <tbody>
-                {all.length===0 && <tr><td colSpan={esAdmin?6:5}><div className="empty">No hay repuestos. {esAdmin?"Agrega el primero.":""}</div></td></tr>}
-                {all.map(r=>{ const bajo=Number(r.stock)<=Number(r.stock_minimo)&&Number(r.stock_minimo)>0; return (
+                {all.length===0 && <tr><td colSpan={esAdmin?7:6}><div className="empty">No hay repuestos. {esAdmin?"Agrega el primero.":""}</div></td></tr>}
+                {all.map(r=>{ const bajo=hay(r)<=Number(r.stock_minimo)&&Number(r.stock_minimo)>0; return (
                   <tr key={r.id}>
                     <td className="row-name">{r.nombre}</td>
                     <td className="muted">{r.categoria||"—"}</td>
                     <td style={{fontWeight:700,color:bajo?"var(--red)":"var(--t)"}}>{Number(r.stock)||0} {r.unidad||""}{bajo?" ⚠":""}</td>
+                    <td className={Number(r.stock_usado)?"":"muted"} style={{fontWeight:Number(r.stock_usado)?700:400}}>{Number(r.stock_usado) ? (Number(r.stock_usado)+" "+(r.unidad||"")) : "—"}</td>
                     <td className="muted">{money(r.costo)}</td>
                     <td style={{fontWeight:700}}>{money((Number(r.stock)||0)*(Number(r.costo)||0))}</td>
                     {esAdmin&&<td style={{whiteSpace:"nowrap"}}><div className="actions">
-                      <button className="btn btn-ghost btn-sm" onClick={()=>{setCargar({repuesto:r});setCargarCant("");}} title="Cargar stock (compra/entrada)">＋ Cargar</button>
+                      <button className="btn btn-ghost btn-sm" onClick={()=>{setCargar({repuesto:r});setCargarCant("");setCargarCond("nuevo");}} title="Cargar stock: entran unidades nuevas o usadas">＋ Cargar</button>
                       <button className="btn btn-ghost btn-sm" onClick={()=>setEditing({...r})}>Editar</button>
                       <button className="btn btn-danger btn-sm" onClick={()=>borrarRep(r)}>✕</button>
                     </div></td>}
@@ -14139,9 +14303,16 @@ function Repuestos({showToast, quien, rol}){
               <div style={{flex:"1 1 100px"}}><label className="label">Unidad</label><input className="input" value={editing.unidad||""} onChange={e=>setEditing({...editing,unidad:e.target.value})} placeholder="unidad"/></div>
             </div>
             <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
-              <div style={{flex:"1 1 120px"}}><label className="label">Costo unitario</label><input className="input" type="number" value={editing.costo} onChange={e=>setEditing({...editing,costo:e.target.value})}/></div>
-              <div style={{flex:"1 1 90px"}}><label className="label">Stock</label><input className="input" type="number" value={editing.stock} onChange={e=>setEditing({...editing,stock:e.target.value})}/></div>
-              <div style={{flex:"1 1 90px"}}><label className="label">Stock mín.</label><input className="input" type="number" value={editing.stock_minimo} onChange={e=>setEditing({...editing,stock_minimo:e.target.value})}/></div>
+              <div style={{flex:"1 1 120px"}}><label className="label">Costo unitario (nuevo)</label><input className="input" type="number" min="0" value={editing.costo} onChange={e=>setEditing({...editing,costo:e.target.value})} placeholder="0"/></div>
+              <div style={{flex:"1 1 90px"}}><label className="label">Stock mín.</label><input className="input" type="number" min="0" value={editing.stock_minimo} onChange={e=>setEditing({...editing,stock_minimo:e.target.value})} placeholder="0"/></div>
+            </div>
+            <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+              <div style={{flex:"1 1 120px"}}><label className="label">🆕 Cantidad nueva</label><input className="input" type="number" min="0" value={editing.stock} onChange={e=>setEditing({...editing,stock:e.target.value})} placeholder="0"/></div>
+              <div style={{flex:"1 1 120px"}}><label className="label">♻️ Cantidad usada</label><input className="input" type="number" min="0" value={editing.stock_usado==null?"":editing.stock_usado} onChange={e=>setEditing({...editing,stock_usado:e.target.value})} placeholder="0"/></div>
+            </div>
+            <div className="card" style={{marginBottom:10,padding:"8px 12px",display:"flex",justifyContent:"space-between",gap:10,flexWrap:"wrap",fontSize:13}}>
+              <span className="muted">Solo las unidades nuevas suman al valor del inventario.</span>
+              <b>Valor: {money((Number(editing.stock)||0)*(Number(editing.costo)||0))}</b>
             </div>
             <div className="modal-actions">
               <button className="btn btn-ghost" onClick={()=>setEditing(null)}>Cancelar</button>
@@ -14156,8 +14327,13 @@ function Repuestos({showToast, quien, rol}){
         <div className="modal-bg" onClick={()=>setCargar(null)}>
           <div className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:360}}>
             <div className="modal-t">＋ Cargar stock — {cargar.repuesto.nombre}</div>
-            <div className="muted" style={{marginBottom:8}}>Stock actual: <b>{Number(cargar.repuesto.stock)||0}</b>. ¿Cuántas unidades entran?</div>
-            <input className="input" type="number" autoFocus value={cargarCant} onChange={e=>setCargarCant(e.target.value)} placeholder="Cantidad que entra"/>
+            <div className="muted" style={{marginBottom:8}}>Hay <b>{Number(cargar.repuesto.stock)||0}</b> nuevos y <b>{Number(cargar.repuesto.stock_usado)||0}</b> usados. ¿Qué entra?</div>
+            <div style={{display:"flex",gap:6,marginBottom:10}}>
+              <button className={"btn btn-sm "+(cargarCond==='nuevo'?'btn-amber':'btn-ghost')} style={{flex:1}} onClick={()=>setCargarCond('nuevo')}>🆕 Nuevo</button>
+              <button className={"btn btn-sm "+(cargarCond==='usado'?'btn-amber':'btn-ghost')} style={{flex:1}} onClick={()=>setCargarCond('usado')}>♻️ Usado</button>
+            </div>
+            <input className="input" type="number" min="0" autoFocus value={cargarCant} onChange={e=>setCargarCant(e.target.value)} placeholder="Cantidad que entra"/>
+            <div className="muted" style={{fontSize:12,marginBottom:8}}>{cargarCond==='usado'?"Los usados se cuentan, pero no suman al valor del inventario.":"Los nuevos suman al valor del inventario (cantidad × costo unitario)."}</div>
             <div className="modal-actions">
               <button className="btn btn-ghost" onClick={()=>setCargar(null)}>Cancelar</button>
               <button className="btn btn-amber" onClick={hacerCargar}>Cargar</button>
@@ -14205,9 +14381,9 @@ function Repuestos({showToast, quien, rol}){
 // SECCIÓN: TAREAS — asignaciones a empleados con fecha límite y casilla "hecho"
 // ============================================================
 // Modal para crear tareas (se usa en la pestaña Tareas).
-function NuevaTareaModal({sedes, emps, quien, defSede, onClose, onCreated, showToast}){
+function NuevaTareaModal({sedes, emps, quien, defSede, defPersona, defFecha, onClose, onCreated, showToast}){
   const sede0=(defSede || (sedes.find(s=>!s.es_bodega)||sedes[0]||{}).nombre) || "";
-  const [n,setN]=useState({titulo:"",descripcion:"",prioridad:"normal",fecha_limite:"",modo:"persona",sede:sede0,persona:""});
+  const [n,setN]=useState({titulo:"",descripcion:"",prioridad:"normal",fecha_limite:defFecha||"",modo:"persona",sede:sede0,persona:defPersona||""});
   const [busy,setBusy]=useState(false);
   const activos=emps.filter(e=>e.activo!==false);                  // cualquier empleado activo (cajero, supervisor, etc.)
   const deSede=s=>activos.filter(e=>(e.sedes||[]).includes(s));    // los de una sede (para el modo "todos")
@@ -14324,6 +14500,224 @@ function NuevaTareaModal({sedes, emps, quien, defSede, onClose, onCreated, showT
   );
 }
 
+// ============================================================
+// TAREAS — vista de semana (cronograma): filas = personas, columnas = días de lunes a domingo.
+//   Las tarjetas se arrastran a otro día o a otra persona; tocar una tarjeta abre el ajuste.
+//   "Por programar" = pendientes sin fecha o que quedaron de semanas anteriores.
+// ============================================================
+const TS_DIAS=["Lunes","Martes","Miércoles","Jueves","Viernes","Sábado","Domingo"];
+const TS_MES=["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
+const TS_COL=["#2563eb","#059669","#d97706","#7c3aed","#db2777","#0891b2","#65a30d","#ea580c","#4f46e5","#0d9488","#b45309","#be123c","#475569","#9333ea"];
+const tsFecha=s=>{ const [y,m,d]=String(s).split('-').map(Number); return new Date(y,m-1,d); };
+const tsSuma=(s,n)=>{ const d=tsFecha(s); d.setDate(d.getDate()+n); return fLocalDia(d); };
+const tsLunes=s=>tsSuma(s,-((tsFecha(s).getDay()+6)%7));
+const tsK=n=>String(n||"").trim().replace(/\s+/g," ").toLowerCase();
+const tsCorta=s=>{ const d=tsFecha(s); return d.getDate()+" "+TS_MES[d.getMonth()]; };
+
+function TareasSemana({tareas, emps, sedes, hoy, semIni, setSemIni, quienes, setQuienes, asigF, onMover, onAbrir, onNueva, onToggle}){
+  const [sobre,setSobre]=useState(null);       // celda sobre la que va la tarjeta arrastrada
+  const [arrastra,setArrastra]=useState(null); // id de la tarjeta que se está arrastrando
+  const dias=[0,1,2,3,4,5,6].map(i=>tsSuma(semIni,i)), fin=dias[6];
+  const activos=(emps||[]).filter(e=>e.activo!==false && !e.archivado);
+  const empDe={}; activos.forEach(e=>{ empDe[tsK(e.nombre)]=e; });
+  const esSup=e=>e.rol==='supervisor'||e.rol_admin==='supervisor';
+  const colorSede=n=>{ const i=(sedes||[]).findIndex(s=>s.nombre===n); return TS_COL[(i<0?TS_COL.length-2:i)%TS_COL.length]; };
+  const enBandeja=t=>t.estado!=='hecha' && (!t.fecha_limite || t.fecha_limite<semIni);
+  const enSemana=t=>t.fecha_limite && t.fecha_limite>=semIni && t.fecha_limite<=fin;
+
+  // filas: los supervisores de mantenimiento, o todos los que tienen algo que ver en esta semana
+  const filas=new Map();
+  if(asigF) filas.set(tsK(asigF),(empDe[tsK(asigF)]||{}).nombre||asigF);
+  else if(quienes==='sup') activos.filter(esSup).sort((a,b)=>a.nombre.localeCompare(b.nombre)).forEach(e=>filas.set(tsK(e.nombre),e.nombre));
+  else (tareas||[]).filter(t=>enSemana(t)||enBandeja(t)).map(t=>tsK(t.asignado_a)).filter((k,i,a)=>a.indexOf(k)===i)
+        .map(k=>({k, n:(empDe[k]||{}).nombre||((tareas||[]).find(t=>tsK(t.asignado_a)===k)||{}).asignado_a.trim(), sup:empDe[k]&&esSup(empDe[k])?0:1}))
+        .sort((a,b)=>a.sup-b.sup||a.n.localeCompare(b.n)).forEach(x=>filas.set(x.k,x.n));
+  const orden=(a,b)=>((a.estado==='hecha')-(b.estado==='hecha')) || ((b.prioridad==='alta')-(a.prioridad==='alta')) || String(a.created_at||"").localeCompare(String(b.created_at||""));
+  const de=(k,dia)=>(tareas||[]).filter(t=>tsK(t.asignado_a)===k && (dia===null?enBandeja(t):t.fecha_limite===dia)).sort(orden);
+  const enVista=(tareas||[]).filter(t=>filas.has(tsK(t.asignado_a)) && (enSemana(t)||enBandeja(t)));
+  const sedesVista=[...new Set(enVista.map(t=>t.sede))].sort();
+
+  const soltar=(k,dia)=>{
+    const t=(tareas||[]).find(x=>x.id===arrastra); setSobre(null); setArrastra(null);
+    if(!t) return;
+    const mismaPersona=tsK(t.asignado_a)===k, mismaFecha=(t.fecha_limite||null)===dia;
+    if(mismaPersona && (mismaFecha || (dia===null && enBandeja(t)))) return;
+    onMover(t,{persona:mismaPersona?null:filas.get(k), fecha:dia});
+  };
+  const celda=(k,dia)=>{
+    const id=k+"|"+(dia||"x"), lista=de(k,dia);
+    return (
+      <td key={id} className={"tsem-c"+(dia===hoy?" hoy":"")+(dia===null?" bandeja":"")+(sobre===id?" sobre":"")}
+          onDragOver={e=>{ if(arrastra){ e.preventDefault(); if(sobre!==id) setSobre(id); } }}
+          onDragLeave={()=>{ if(sobre===id) setSobre(null); }}
+          onDrop={e=>{ e.preventDefault(); soltar(k,dia); }}>
+        {lista.map(t=>{
+          const ps=Array.isArray(t.pasos)?t.pasos:[], nok=ps.filter(p=>p.ok).length, hecha=t.estado==='hecha';
+          const venc=!hecha && t.fecha_limite && t.fecha_limite<hoy;
+          return (
+            <div key={t.id} className={"tsem-card"+(hecha?" hecha":"")+(arrastra===t.id?" arrastra":"")} draggable
+                 style={{borderLeftColor:colorSede(t.sede)}} title={t.titulo+(t.descripcion?("\n"+t.descripcion):"")}
+                 onDragStart={e=>{ e.dataTransfer.effectAllowed='move'; try{ e.dataTransfer.setData('text/plain',String(t.id)); }catch(_){} setArrastra(t.id); }}
+                 onDragEnd={()=>{ setArrastra(null); setSobre(null); }}
+                 onClick={()=>onAbrir(t)}>
+              <div className="tsem-ck" title="Marcar hecha / pendiente" onClick={e=>{ e.stopPropagation(); onToggle(t); }}>{hecha?"✓":""}</div>
+              <div style={{minWidth:0,flex:1}}>
+                <div className="tsem-tit">{t.titulo}</div>
+                <div className="tsem-meta"><span style={{color:colorSede(t.sede),fontWeight:700}}>{t.sede}</span>
+                  {t.prioridad==='alta' && !hecha && <span style={{color:"var(--red)",fontWeight:700}}> · ● alta</span>}
+                  {ps.length>0 && <span> · ☑ {nok}/{ps.length}</span>}
+                  {dia===null && (t.fecha_limite ? <span style={{color:"var(--red)",fontWeight:700}}> · era para el {tsCorta(t.fecha_limite)}</span> : <span> · sin fecha</span>)}
+                  {dia!==null && venc && <span style={{color:"var(--red)",fontWeight:700}}> · vencida</span>}
+                </div>
+              </div>
+            </div>);
+        })}
+        {dia!==null && <button type="button" className="tsem-add" title="Nueva tarea aquí" onClick={()=>onNueva({persona:filas.get(k),fecha:dia})}>＋</button>}
+      </td>);
+  };
+  const rango=tsFecha(semIni).getMonth()===tsFecha(fin).getMonth()
+    ? (tsFecha(semIni).getDate()+" al "+tsCorta(fin)) : (tsCorta(semIni)+" al "+tsCorta(fin));
+
+  return (
+    <div>
+      <div className="toolbar" style={{gap:8,flexWrap:"wrap",marginBottom:10}}>
+        <button className="btn btn-ghost btn-sm" onClick={()=>setSemIni(tsSuma(semIni,-7))} title="Semana anterior">◀</button>
+        <div style={{fontWeight:800,color:"var(--tb)",minWidth:170,textAlign:"center"}}>Semana del {rango}</div>
+        <button className="btn btn-ghost btn-sm" onClick={()=>setSemIni(tsSuma(semIni,7))} title="Semana siguiente">▶</button>
+        {semIni!==tsLunes(hoy) && <button className="btn btn-ghost btn-sm" onClick={()=>setSemIni(tsLunes(hoy))}>Esta semana</button>}
+        {!asigF && (
+          <select className="select" style={{maxWidth:260,margin:"0 0 0 auto"}} value={quienes} onChange={e=>setQuienes(e.target.value)}>
+            <option value="sup">🔧 Supervisores de mantenimiento</option>
+            <option value="todos">👥 Todos los que tienen tareas</option>
+          </select>)}
+      </div>
+      {filas.size===0
+        ? <div className="card" style={{textAlign:"center"}}>{quienes==='sup' && !asigF ? "No hay supervisores de mantenimiento activos." : "Nadie tiene tareas en esta semana ni pendientes por programar."}</div>
+        : (
+        <div className="tsem-wrap">
+          <table className="tsem">
+            <thead><tr>
+              <th className="tsem-nom">Persona</th>
+              <th>Por programar<small>sin fecha o atrasadas</small></th>
+              {dias.map((d,i)=><th key={d} className={d===hoy?"hoy":""}>{TS_DIAS[i]}<small>{tsCorta(d)}{d===hoy?" · hoy":""}</small></th>)}
+            </tr></thead>
+            <tbody>
+              {[...filas.entries()].map(([k,nombre])=>{
+                const sem=(tareas||[]).filter(t=>tsK(t.asignado_a)===k && enSemana(t)), ok=sem.filter(t=>t.estado==='hecha').length;
+                return (
+                  <tr key={k}>
+                    <th className="tsem-nom">{nombre}<small>{sem.length?(ok+" de "+sem.length+" hechas"):"sin tareas esta semana"}</small></th>
+                    {celda(k,null)}
+                    {dias.map(d=>celda(k,d))}
+                  </tr>);
+              })}
+            </tbody>
+          </table>
+        </div>)}
+      <div className="tsem-ley">
+        {sedesVista.map(s=><span key={s}><i style={{background:colorSede(s)}}></i>{s}</span>)}
+        <span style={{marginLeft:"auto"}}>Arrastra una tarjeta a otro día o a otra persona · toca una tarjeta para ajustarla · ＋ crea una tarea en ese día</span>
+      </div>
+    </div>
+  );
+}
+
+// Ajustar una tarea ya creada: texto, sede, día, persona, prioridad y pasos.
+function TareaEditarModal({t, sedes, emps, onClose, onGuardar, onBorrar, showToast}){
+  const [f,setF]=useState({titulo:t.titulo||"",descripcion:t.descripcion||"",sede:t.sede||"",fecha_limite:t.fecha_limite||"",prioridad:t.prioridad||"normal",asignado_a:t.asignado_a||""});
+  const [pasos,setPasos]=useState(Array.isArray(t.pasos)?t.pasos.map(p=>({t:p.t,ok:!!p.ok})):[]);
+  const [pasoTxt,setPasoTxt]=useState("");
+  const [hecha,setHecha]=useState(t.estado==='hecha');
+  const [busy,setBusy]=useState(false);
+  const activos=(emps||[]).filter(e=>e.activo!==false && !e.archivado);
+  const enLista=activos.some(e=>e.nombre===f.asignado_a);        // un nombre viejo se conserva como opción
+  const sedeEnLista=(sedes||[]).some(s=>s.nombre===f.sede);
+  const partir=txt=>txt.split(/\r?\n/).map(x=>x.replace(/^\s*[-•*\d.)]+\s*/,"").trim()).filter(Boolean);
+  const addPaso=()=>{ const n=partir(pasoTxt); if(!n.length) return; setPasos(p=>[...p,...n.map(x=>({t:x,ok:false}))]); setPasoTxt(""); setHecha(false); };
+  const marcarTodo=v=>{ setHecha(v); setPasos(p=>p.map(x=>({...x,ok:v}))); };
+  const tickPaso=i=>setPasos(p=>{ const a=p.map((x,j)=>j===i?{...x,ok:!x.ok}:x); setHecha(a.length>0 && a.every(x=>x.ok)); return a; });
+  const guardar=async()=>{
+    const titulo=f.titulo.trim();
+    if(!titulo){ showToast("Ponle un título a la tarea","err"); return; }
+    if(!f.sede){ showToast("Elige la sede","err"); return; }
+    if(!f.asignado_a){ showToast("Elige a quién se la asignas","err"); return; }
+    const lista=[...pasos,...partir(pasoTxt).map(x=>({t:x,ok:false}))].map(p=>({t:String(p.t||"").trim(),ok:!!p.ok})).filter(p=>p.t);
+    const estado=lista.length ? (lista.every(p=>p.ok)?'hecha':'pendiente') : (hecha?'hecha':'pendiente');
+    const e=activos.find(x=>x.nombre===f.asignado_a);
+    setBusy(true);
+    try{
+      await onGuardar(t,{titulo, descripcion:f.descripcion.trim()||null, sede:f.sede, fecha_limite:f.fecha_limite||null, prioridad:f.prioridad,
+        asignado_a:f.asignado_a, asignado_rol:e?e.rol:(t.asignado_rol||null), pasos:lista.length?lista:null, estado,
+        completado_at:estado==='hecha'?((t.estado==='hecha'&&t.completado_at)||new Date().toISOString()):null});
+      onClose();
+    }catch(err){ showToast(""+(err.message||err),"err"); } finally{ setBusy(false); }
+  };
+  return (
+    <div className="modal-bg" onClick={()=>!busy&&onClose()}>
+      <div className="modal" onClick={e=>e.stopPropagation()}>
+        <div className="modal-t">✏️ Ajustar tarea</div>
+        <label className="label">Título</label>
+        <input className="input" value={f.titulo} onChange={e=>setF({...f,titulo:e.target.value})}/>
+        <label className="label">Descripción / instrucciones (opcional)</label>
+        <input className="input" value={f.descripcion} onChange={e=>setF({...f,descripcion:e.target.value})}/>
+        <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+          <div style={{flex:"1 1 160px"}}>
+            <label className="label">Persona</label>
+            <select className="select" value={f.asignado_a} onChange={e=>setF({...f,asignado_a:e.target.value})}>
+              {!enLista && f.asignado_a && <option value={f.asignado_a}>{f.asignado_a}</option>}
+              {activos.map(e=><option key={e.id} value={e.nombre}>{e.nombre} ({e.rol})</option>)}
+            </select>
+          </div>
+          <div style={{flex:"1 1 130px"}}>
+            <label className="label">Día</label>
+            <input className="input" type="date" value={f.fecha_limite} onChange={e=>setF({...f,fecha_limite:e.target.value})}/>
+          </div>
+        </div>
+        <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+          <div style={{flex:"1 1 160px"}}>
+            <label className="label">Sede</label>
+            <select className="select" value={f.sede} onChange={e=>setF({...f,sede:e.target.value})}>
+              {!sedeEnLista && f.sede && <option value={f.sede}>{f.sede}</option>}
+              {(sedes||[]).map(s=><option key={s.id} value={s.nombre}>{s.nombre}{s.es_bodega?" (bodega)":""}</option>)}
+            </select>
+          </div>
+          <div style={{flex:"1 1 130px"}}>
+            <label className="label">Prioridad</label>
+            <select className="select" value={f.prioridad} onChange={e=>setF({...f,prioridad:e.target.value})}>
+              <option value="alta">Alta</option><option value="normal">Normal</option><option value="baja">Baja</option>
+            </select>
+          </div>
+        </div>
+        <label className="label">Pasos (opcional)</label>
+        <div className="card" style={{marginBottom:12,padding:"10px 12px"}}>
+          {pasos.map((p,i)=>(
+            <div key={i} style={{display:"flex",alignItems:"center",gap:6,marginBottom:5}}>
+              <div onClick={()=>tickPaso(i)} title="Tachar / destachar" style={{cursor:"pointer",width:20,height:20,borderRadius:6,flexShrink:0,border:"2px solid "+(p.ok?"var(--green)":"var(--bd2)"),background:p.ok?"var(--green)":"transparent",color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,fontWeight:900}}>{p.ok?"✓":""}</div>
+              <input className="input" style={{margin:0,padding:"7px 10px",fontSize:13,textDecoration:p.ok?"line-through":"none"}} value={p.t} onChange={e=>setPasos(a=>a.map((x,j)=>j===i?{...x,t:e.target.value}:x))}/>
+              <button className="btn btn-ghost btn-sm" style={{flexShrink:0,padding:"4px 8px"}} onClick={()=>setPasos(a=>a.filter((_,j)=>j!==i))} title="Quitar paso">✕</button>
+            </div>
+          ))}
+          <div style={{display:"flex",gap:8}}>
+            <input className="input" style={{margin:0}} value={pasoTxt} onChange={e=>setPasoTxt(e.target.value)}
+              onKeyDown={e=>{ if(e.key==='Enter'){ e.preventDefault(); addPaso(); } }} placeholder="Otro paso… (Enter para agregar)"/>
+            <button className="btn btn-ghost btn-sm" style={{flexShrink:0}} onClick={addPaso}>＋ Paso</button>
+          </div>
+        </div>
+        <label className="check" style={{display:"flex",gap:8,alignItems:"center",marginBottom:6,cursor:"pointer"}}>
+          <input type="checkbox" checked={hecha} onChange={e=>marcarTodo(e.target.checked)}/>
+          <span>Tarea hecha{pasos.length?" (marca todos los pasos)":""}</span>
+        </label>
+        {t.grupo_id && <div className="muted" style={{marginBottom:6}}>Esta tarea se asignó a varias personas: el ajuste aplica solo a la de {t.asignado_a}.</div>}
+        <div className="modal-actions">
+          <button className="btn btn-danger" disabled={busy} style={{marginRight:"auto"}} onClick={()=>{ onBorrar(t); onClose(); }}>Borrar</button>
+          <button className="btn btn-ghost" disabled={busy} onClick={onClose}>Cancelar</button>
+          <button className="btn btn-amber" disabled={busy} onClick={guardar}>{busy?"Guardando…":"Guardar"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Tareas({showToast, quien, rol, onTareasChange}){
   const [sedes,setSedes]=useState([]);
   const [emps,setEmps]=useState([]);
@@ -14333,6 +14727,14 @@ function Tareas({showToast, quien, rol, onTareasChange}){
   const [tareas,setTareas]=useState(null);
   const [nueva,setNueva]=useState(false);     // abre el modal de creación
   const [abierto,setAbierto]=useState(null);  // id de la tarea con el checklist desplegado
+  const [vista,setVista]=useState(()=>{ try{ return localStorage.getItem('pz_tareas_vista')||'semana'; }catch(e){ return 'semana'; } });   // 'semana' (cronograma) | 'lista'
+  const [semIni,setSemIni]=useState(()=>tsLunes(fLocalDia(new Date())));   // lunes de la semana que se ve
+  const [quienes,setQuienes]=useState('sup'); // filas del cronograma: supervisores de mantenimiento | todos
+  const [editar,setEditar]=useState(null);    // tarea abierta para ajustar
+  const [nuevaDef,setNuevaDef]=useState(null);// persona y día ya puestos al crear desde el cronograma
+  const verVista=v=>{ setVista(v); try{ localStorage.setItem('pz_tareas_vista',v); }catch(e){} };
+  // el cronograma usa todo el ancho de la pantalla; al salir de Tareas (o pasar a la lista) vuelve al ancho normal
+  useEffect(()=>{ document.body.classList.toggle('pz-ancha',vista==='semana'); return ()=>document.body.classList.remove('pz-ancha'); },[vista]);
 
   useEffect(()=>{ Promise.all([db.listSedes(),db.listEmpleados()]).then(([s,e])=>{ setSedes(s); setEmps(e); }).catch(()=>{}); },[]);
   const load=async()=>{
@@ -14385,7 +14787,21 @@ function Tareas({showToast, quien, rol, onTareasChange}){
     }
   };
 
-  const abrirNueva=()=>setNueva(true);
+  const abrirNueva=def=>{ setNuevaDef(def&&def.fecha?def:null); setNueva(true); };
+  // Cronograma: soltar una tarjeta en otro día (fecha null = devolverla a "por programar") o en otra persona
+  const mover=async(t,{persona,fecha})=>{
+    const campos={fecha_limite:fecha||null};
+    if(persona){ const e=emps.find(x=>x.nombre===persona); campos.asignado_a=persona; campos.asignado_rol=e?e.rol:(t.asignado_rol||null); }
+    setTareas(prev=>prev.map(x=>x.id===t.id?{...x,...campos}:x));
+    try{ await db.updateTarea(t.id,campos); onTareasChange&&onTareasChange();
+      showToast(persona?("Pasó a "+persona+(fecha?" · "+tsCorta(fecha):"")):(fecha?("Movida al "+tsCorta(fecha)):"Quedó por programar"),"ok"); }
+    catch(e){ showToast(""+(e.message||e),"err"); load(); }
+  };
+  const guardarAjuste=async(t,campos)=>{
+    await db.updateTarea(t.id,campos);
+    setTareas(prev=>prev.map(x=>x.id===t.id?{...x,...campos}:x));
+    onTareasChange&&onTareasChange(); showToast("Tarea ajustada ✓","ok");
+  };
 
   const prioPill=p=> p==='alta'?<span className="pill pill-off" style={{marginLeft:6}}>Alta</span> : p==='baja'?<span className="pill" style={{marginLeft:6,background:"var(--sf3)",color:"var(--td)"}}>Baja</span> : null;
   const dueLabel=t=>{
@@ -14440,6 +14856,7 @@ function Tareas({showToast, quien, rol, onTareasChange}){
           {t.creado_por && <span>· creó {t.creado_por}</span>}
         </div>
       </div>
+      <button className="btn btn-ghost btn-sm" style={{flexShrink:0}} onClick={()=>setEditar(t)} title="Ajustar">✏️</button>
       <button className="btn btn-ghost btn-sm" style={{flexShrink:0}} onClick={()=>borrar(t)} title="Borrar">✕</button>
     </div>
     );
@@ -14449,7 +14866,9 @@ function Tareas({showToast, quien, rol, onTareasChange}){
     <div>
       <div className="toolbar">
         <div className="sec-title" style={{marginRight:"auto"}}>Tareas</div>
-        <button className="btn btn-amber btn-sm" onClick={abrirNueva}>＋ Nueva tarea</button>
+        <button className={"btn btn-sm "+(vista==='semana'?'btn-amber':'btn-ghost')} onClick={()=>verVista('semana')}>🗓️ Semana</button>
+        <button className={"btn btn-sm "+(vista==='lista'?'btn-amber':'btn-ghost')} onClick={()=>verVista('lista')}>📋 Lista</button>
+        <button className="btn btn-amber btn-sm" onClick={()=>abrirNueva()}>＋ Nueva tarea</button>
       </div>
 
       <div className="cards" style={{display:"flex",gap:12,flexWrap:"wrap",marginBottom:14}}>
@@ -14470,7 +14889,11 @@ function Tareas({showToast, quien, rol, onTareasChange}){
         </select>
       </div>
 
-      {tareas===null ? <div className="empty">Cargando…</div> : (
+      {tareas===null ? <div className="empty">Cargando…</div> : vista==='semana' ? (
+        <TareasSemana tareas={all} emps={emps} sedes={sedes} hoy={hoy} semIni={semIni} setSemIni={setSemIni}
+          quienes={quienes} setQuienes={setQuienes} asigF={asigF}
+          onMover={mover} onAbrir={setEditar} onNueva={abrirNueva} onToggle={toggle}/>
+      ) : (
         <div>
           {vencidas.length>0 && <div className="sec-title" style={{margin:"14px 0 8px",color:"var(--red)"}}>🔴 Vencidas ({vencidas.length})</div>}
           {vencidas.map(t=><Fila key={t.id} t={t}/>)}
@@ -14488,7 +14911,8 @@ function Tareas({showToast, quien, rol, onTareasChange}){
         </div>
       )}
 
-      {nueva && <NuevaTareaModal sedes={sedes} emps={emps} quien={quien} defSede={sedeF} onClose={()=>setNueva(false)} onCreated={()=>{load(); onTareasChange&&onTareasChange();}} showToast={showToast}/>}
+      {nueva && <NuevaTareaModal sedes={sedes} emps={emps} quien={quien} defSede={sedeF} defPersona={nuevaDef&&nuevaDef.persona} defFecha={nuevaDef&&nuevaDef.fecha} onClose={()=>{setNueva(false);setNuevaDef(null);}} onCreated={()=>{load(); onTareasChange&&onTareasChange();}} showToast={showToast}/>}
+      {editar && <TareaEditarModal t={editar} sedes={sedes} emps={emps} onClose={()=>setEditar(null)} onGuardar={guardarAjuste} onBorrar={borrar} showToast={showToast}/>}
     </div>
   );
 }

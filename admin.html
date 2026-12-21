@@ -98,6 +98,32 @@
     .empty{text-align:center;padding:48px 20px;color:var(--td);}
     .sec-title{font-size:18px;font-weight:800;color:var(--tb);}
     .muted{color:var(--td);font-size:12px;}
+    /* Tareas: vista de semana (cronograma) */
+    .tsem-wrap{overflow:auto;border:1px solid var(--bd);border-radius:var(--r);background:var(--sf);box-shadow:var(--shadow);}
+    body.pz-ancha .app{max-width:1560px;}   /* el cronograma necesita el ancho de la pantalla */
+    .tsem{border-collapse:separate;border-spacing:0;width:100%;min-width:1060px;table-layout:fixed;}
+    .tsem th,.tsem td{border-right:1px solid var(--bd);border-bottom:1px solid var(--bd);vertical-align:top;}
+    .tsem thead th{position:sticky;top:0;z-index:3;background:var(--sf2);padding:8px 6px;font-size:12px;font-weight:800;color:var(--tb);text-align:center;}
+    .tsem thead th small{display:block;font-size:11px;font-weight:600;color:var(--td);}
+    .tsem thead th.hoy{background:var(--amber);color:#fff;} .tsem thead th.hoy small{color:#fff;opacity:.9;}
+    .tsem .tsem-nom{position:sticky;left:0;z-index:2;background:var(--sf);width:116px;padding:10px 8px;text-align:left;font-size:13px;font-weight:800;color:var(--tb);}
+    .tsem thead .tsem-nom{z-index:4;background:var(--sf2);}
+    .tsem .tsem-nom small{display:block;font-size:11px;font-weight:600;color:var(--td);margin-top:2px;}
+    .tsem td.tsem-c{padding:5px;height:92px;position:relative;transition:background .12s;}
+    .tsem td.tsem-c.hoy{background:rgba(37,99,235,.045);}
+    .tsem td.tsem-c.bandeja{background:var(--sf2);}
+    .tsem td.tsem-c.sobre{background:var(--amber-d);box-shadow:inset 0 0 0 2px var(--amber);}
+    .tsem-card{display:flex;gap:6px;align-items:flex-start;background:var(--sf);border:1px solid var(--bd);border-left:4px solid var(--amber);border-radius:8px;padding:5px 6px;margin-bottom:5px;cursor:grab;box-shadow:0 1px 2px rgba(15,23,42,.06);}
+    .tsem-card:active{cursor:grabbing;} .tsem-card.arrastra{opacity:.35;}
+    .tsem-card.hecha{opacity:.55;} .tsem-card.hecha .tsem-tit{text-decoration:line-through;}
+    .tsem-ck{width:17px;height:17px;border-radius:5px;flex-shrink:0;margin-top:1px;border:2px solid var(--bd2);color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;cursor:pointer;}
+    .tsem-card.hecha .tsem-ck{background:var(--green);border-color:var(--green);}
+    .tsem-tit{font-size:12.5px;font-weight:700;color:var(--tb);line-height:1.25;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;}
+    .tsem-meta{font-size:10.5px;color:var(--td);margin-top:2px;line-height:1.3;}
+    .tsem-add{display:block;width:100%;border:1px dashed var(--bd2);background:transparent;color:var(--td);border-radius:8px;font-size:13px;line-height:1;padding:4px 0;cursor:pointer;opacity:.45;}
+    .tsem-add:hover{opacity:1;color:var(--amber);border-color:var(--amber);}
+    .tsem-ley{display:flex;gap:12px;flex-wrap:wrap;margin:10px 2px 0;font-size:12px;color:var(--td);}
+    .tsem-ley i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;}
     /* Modal */
     .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px;}
     .modal{background:var(--sf);width:100%;max-width:520px;max-height:90vh;overflow-y:auto;border:1px solid var(--bd);border-radius:18px;padding:22px;}
@@ -803,7 +829,7 @@ const db = {
   },
   async saveRepuesto(r) {
     if (DEMO_MODE) {DEMO.repuestos = DEMO.repuestos || [];if (r.id && DEMO.repuestos.some((x) => x.id === r.id)) {DEMO.repuestos = DEMO.repuestos.map((x) => x.id === r.id ? { ...x, ...r } : x);} else {DEMO.repuestos.push({ ...r, id: r.id || uid(), activo: true });}return;}
-    const row = { nombre: r.nombre, categoria: r.categoria || null, unidad: r.unidad || 'unidad', costo: Number(r.costo) || 0, stock: Number(r.stock) || 0, stock_minimo: Number(r.stock_minimo) || 0, activo: r.activo !== false };
+    const row = { nombre: r.nombre, categoria: r.categoria || null, unidad: r.unidad || 'unidad', costo: Number(r.costo) || 0, stock: Number(r.stock) || 0, stock_usado: Number(r.stock_usado) || 0, stock_minimo: Number(r.stock_minimo) || 0, activo: r.activo !== false };
     if (r.id) {const { error } = await sb.from('repuestos').update(row).eq('id', r.id);if (error) throw error;} else
     {const { error } = await sb.from('repuestos').insert(row);if (error) throw error;}
   },
@@ -811,10 +837,12 @@ const db = {
     if (DEMO_MODE) {DEMO.repuestos = (DEMO.repuestos || []).filter((x) => x.id !== id);return;}
     const { error } = await sb.from('repuestos').update({ activo: false }).eq('id', id);if (error) throw error;
   },
-  async cargarRepuesto(id, cantidad) {
-    if (DEMO_MODE) {const r = (DEMO.repuestos || []).find((x) => x.id === id);if (r) r.stock = (Number(r.stock) || 0) + (Number(cantidad) || 0);return;}
-    const { data, error } = await sb.from('repuestos').select('stock').eq('id', id).single();if (error) throw error;
-    const { error: e2 } = await sb.from('repuestos').update({ stock: (Number(data.stock) || 0) + (Number(cantidad) || 0) }).eq('id', id);if (e2) throw e2;
+
+  async cargarRepuesto(id, cantidad, condicion) {
+    const col = condicion === 'usado' ? 'stock_usado' : 'stock';
+    if (DEMO_MODE) {const r = (DEMO.repuestos || []).find((x) => x.id === id);if (r) r[col] = (Number(r[col]) || 0) + (Number(cantidad) || 0);return;}
+    const { data, error } = await sb.from('repuestos').select(col).eq('id', id).single();if (error) throw error;
+    const { error: e2 } = await sb.from('repuestos').update({ [col]: (Number(data[col]) || 0) + (Number(cantidad) || 0) }).eq('id', id);if (e2) throw e2;
   },
 
   async listSolicitudes(f = {}) {
@@ -1260,6 +1288,13 @@ const db = {
     if (DEMO_MODE) {const t = (DEMO.tareas || []).find((x) => x.id === id);if (t) Object.assign(t, row);return;}
     const { error } = await sb.from('tareas').update(row).eq('id', id);if (error) throw error;
   },
+
+  async updateTarea(id, campos) {
+    const row = {};['titulo', 'descripcion', 'sede', 'asignado_a', 'asignado_rol', 'fecha_limite', 'prioridad', 'pasos', 'estado', 'completado_at'].
+    forEach((k) => {if (Object.prototype.hasOwnProperty.call(campos, k)) row[k] = campos[k];});
+    if (DEMO_MODE) {const t = (DEMO.tareas || []).find((x) => x.id === id);if (t) Object.assign(t, row);return;}
+    const { error } = await sb.from('tareas').update(row).eq('id', id);if (error) throw error;
+  },
   async deleteTarea(id) {
     if (DEMO_MODE) {DEMO.tareas = (DEMO.tareas || []).filter((x) => x.id !== id);return;}
     const { error } = await sb.from('tareas').delete().eq('id', id);if (error) throw error;
@@ -1269,11 +1304,11 @@ const db = {
     const { error } = await sb.from('tareas').delete().eq('grupo_id', grupoId);if (error) throw error;
   },
 
-  async recLiqPendientes(sede) {
+  async recLiqPendientes(sede, estricto) {
     if (DEMO_MODE) return [];
     let q = sb.from('recaudo_liquidaciones').select('*').eq('estado', 'pendiente').order('created_at', { ascending: false }).limit(500);
     if (sede) q = q.eq('sede', sede);
-    const { data, error } = await q;if (error) return [];return data || [];
+    const { data, error } = await q;if (error) {if (estricto) throw error;return [];}return data || [];
   },
   async deleteLiquidacion(id) {
     if (DEMO_MODE) return;
@@ -1319,11 +1354,11 @@ const db = {
     const { data, error } = await sb.rpc('cerrar_ciclo', { p_ciclo: p.ciclo, p_liquidaciones: p.liquidaciones || [], p_maquinas: p.maquinas || [], p_gastos: p.gastos || [], p_reparto: p.reparto || {} });
     if (error) throw error;return data;
   },
-  async recCiclos(f = {}) {
+  async recCiclos(f = {}, estricto) {
     if (DEMO_MODE) return [];
     let q = sb.from('recaudo_ciclos').select('*').order('fecha', { ascending: false }).order('created_at', { ascending: false }).limit(300);
     if (f.sede) q = q.eq('sede', f.sede);
-    const { data, error } = await q;if (error) return [];return data || [];
+    const { data, error } = await q;if (error) {if (estricto) throw error;return [];}return data || [];
   },
   async recCicloDetalle(id) {
     if (DEMO_MODE) return { liquidaciones: [], maquinas: [], gastos: [] };
@@ -6710,7 +6745,7 @@ function Inventario({ showToast, admin, onVerFaltantes }) {
       ),
       React.createElement("button", { className: "btn btn-ghost", style: { alignSelf: "flex-end" }, onClick: () => cargarValor(valorSede) }, "\uD83D\uDD04 Actualizar")
       ),
-      React.createElement("div", { className: "muted", style: { marginBottom: 12 } }, "Valor = costo \xD7 stock real. Insumos y repuestos son centrales (un solo stock); el producto terminado se suma ", valorSede ? "solo de " + valorSede : "de todas las sedes", "."),
+      React.createElement("div", { className: "muted", style: { marginBottom: 12 } }, "Valor = costo \xD7 stock real. De los repuestos solo cuentan las unidades nuevas (las usadas no se valorizan). Insumos y repuestos son centrales (un solo stock); el producto terminado se suma ", valorSede ? "solo de " + valorSede : "de todas las sedes", "."),
       d === null ? React.createElement("div", { className: "empty" }, "Calculando\u2026") :
       React.createElement("div", null,
       React.createElement("div", { className: "card", style: { marginBottom: 12, background: "var(--amber-d)", border: "1px solid rgba(37,99,235,.3)", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 } },
@@ -10825,7 +10860,9 @@ function Mantenimiento({ showToast, quien }) {
   const addRepUsado = () => setRepsUsados((a) => [...a, { key: uid(), repuesto_id: "", nombre: "", cantidad: 1, valor_unit: 0, condicion: 'nuevo' }]);
   const setRepUsado = (k, patch) => setRepsUsados((a) => a.map((l) => l.key === k ? { ...l, ...patch } : l));
   const delRepUsado = (k) => setRepsUsados((a) => a.filter((l) => l.key !== k));
-  const pickRepuesto = (k, id) => {const r = repuestos.find((x) => x.id === id);setRepUsado(k, { repuesto_id: id, nombre: r ? r.nombre : "", valor_unit: r ? Number(r.costo) || 0 : 0 });};
+  const pickRepuesto = (k, id) => {const r = repuestos.find((x) => x.id === id),l = repsUsados.find((x) => x.key === k) || {};setRepUsado(k, { repuesto_id: id, nombre: r ? r.nombre : "", valor_unit: r && l.condicion !== 'usado' ? Number(r.costo) || 0 : 0 });};
+
+  const setCondRep = (l, c) => {const r = repuestos.find((x) => x.id === l.repuesto_id);setRepUsado(l.key, r ? { condicion: c, valor_unit: c === 'usado' ? 0 : Number(r.costo) || 0 } : { condicion: c });};
   const costoReps = repsUsados.reduce((a, l) => a + (Number(l.cantidad) || 0) * (Number(l.valor_unit) || 0), 0);
   const costoTotalRep = costoReps + (Number(manoObra) || 0);
 
@@ -11200,7 +11237,7 @@ function Mantenimiento({ showToast, quien }) {
     React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", marginBottom: 6 } },
     React.createElement("select", { className: "select", style: { margin: 0, flex: 1 }, value: l.repuesto_id, onChange: (e) => pickRepuesto(l.key, e.target.value) },
     React.createElement("option", { value: "" }, "\u2014 Otro (escribir) \u2014"),
-    repuestos.map((r) => React.createElement("option", { key: r.id, value: r.id }, r.nombre, " (stock ", Number(r.stock) || 0, ")"))
+    repuestos.map((r) => React.createElement("option", { key: r.id, value: r.id }, r.nombre, " (", Number(r.stock_usado) > 0 ? "nuevos " + (Number(r.stock) || 0) + " · usados " + Number(r.stock_usado) : "stock " + (Number(r.stock) || 0), ")"))
     ),
     React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => delRepUsado(l.key) }, "\u2715")
     ),
@@ -11210,8 +11247,8 @@ function Mantenimiento({ showToast, quien }) {
     React.createElement("div", { style: { flex: "1 1 100px" } }, React.createElement("label", { className: "label", style: { fontSize: 11 } }, "Valor unit."), React.createElement("input", { className: "input", style: { margin: 0 }, type: "number", value: l.valor_unit, onChange: (e) => setRepUsado(l.key, { valor_unit: e.target.value }) })),
     React.createElement("div", { style: { flex: "1 1 130px" } }, React.createElement("label", { className: "label", style: { fontSize: 11 } }, "Condici\xF3n"),
     React.createElement("div", { style: { display: "flex", gap: 6 } },
-    React.createElement("button", { className: "btn btn-sm " + (l.condicion === 'nuevo' ? 'btn-amber' : 'btn-ghost'), onClick: () => setRepUsado(l.key, { condicion: 'nuevo' }) }, "Nuevo"),
-    React.createElement("button", { className: "btn btn-sm " + (l.condicion === 'usado' ? 'btn-amber' : 'btn-ghost'), onClick: () => setRepUsado(l.key, { condicion: 'usado' }) }, "Usado")
+    React.createElement("button", { className: "btn btn-sm " + (l.condicion === 'nuevo' ? 'btn-amber' : 'btn-ghost'), onClick: () => setCondRep(l, 'nuevo') }, "Nuevo"),
+    React.createElement("button", { className: "btn btn-sm " + (l.condicion === 'usado' ? 'btn-amber' : 'btn-ghost'), onClick: () => setCondRep(l, 'usado') }, "Usado")
     )
     )
     )
@@ -12481,6 +12518,24 @@ function AbonosQR({ showToast, quien, rol }) {
 
 }
 
+
+
+
+
+
+
+
+
+const REC_BORR_KEY = 'pz_recaudo_borradores_v1';
+const REC_PASOS = ['liquidaciones', 'maquinas', 'conteo', 'gastos', 'reparto', 'resumen'];
+const REC_PASO_LBL = { liquidaciones: 'Liquidaciones', maquinas: 'Máquinas', conteo: 'Conteo físico', gastos: 'Gastos', reparto: 'Reparto', resumen: 'Cierre' };
+const recBorrLeer = () => {try {const o = JSON.parse(localStorage.getItem(REC_BORR_KEY) || '{}');return o && typeof o === 'object' && !Array.isArray(o) ? o : {};} catch (e) {return {};}};
+const recBorrGuardar = (d) => {try {const o = recBorrLeer();o[d.sede] = d;localStorage.setItem(REC_BORR_KEY, JSON.stringify(o));return true;} catch (e) {return false;}};
+const recBorrQuitar = (sede) => {try {const o = recBorrLeer();delete o[sede];localStorage.setItem(REC_BORR_KEY, JSON.stringify(o));} catch (e) {}};
+const recBorrCuando = (iso) => {if (!iso) return "";const d = new Date(iso),h = d.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
+  const dia = fLocalDia(d),hoy = fLocalDia(new Date()),ay = new Date();ay.setDate(ay.getDate() - 1);
+  return dia === hoy ? "hoy a las " + h : dia === fLocalDia(ay) ? "ayer a las " + h : "el " + dia + " a las " + h;};
+
 function Recaudo({ showToast, quien, rol, descTok }) {
   const [paso, setPaso] = useState('inicio');
   const [sedes, setSedes] = useState([]);
@@ -12501,6 +12556,86 @@ function Recaudo({ showToast, quien, rol, descTok }) {
   const [histo, setHisto] = useState(null);
   const [detalle, setDetalle] = useState(null);
 
+  const [activo, setActivo] = useState(false);
+  const [ultPaso, setUltPaso] = useState('liquidaciones');
+  const [ultCierre, setUltCierre] = useState(undefined);
+  const [iniciadoAt, setIniciadoAt] = useState(null);
+  const [guardadoAt, setGuardadoAt] = useState(null);
+  const [guardFalla, setGuardFalla] = useState(false);
+  const [avisoBorr, setAvisoBorr] = useState(null);
+  const [borrs, setBorrs] = useState(() => recBorrLeer());
+  const borrRef = React.useRef(null);
+
+  useEffect(() => {if (REC_PASOS.includes(paso)) setUltPaso(paso);}, [paso]);
+
+  useEffect(() => {
+    if (!activo || !sede) return;
+    const d = { v: 1, sede, tesorero, paso: REC_PASOS.includes(paso) ? paso : ultPaso, iniciado: iniciadoAt, guardado: new Date().toISOString(),
+      pend, impSel, liqs, maquinas, conteo, gastos, saldosPrev, devBle, reparto, manual };
+    if (ultCierre !== undefined) d.ultCierre = ultCierre;
+    borrRef.current = d;
+    const t = setTimeout(() => {const ok = recBorrGuardar(d);setGuardFalla(!ok);if (ok) setGuardadoAt(d.guardado);}, 400);
+    return () => clearTimeout(t);
+  }, [activo, paso, ultPaso, sede, tesorero, pend, impSel, liqs, maquinas, conteo, gastos, saldosPrev, devBle, reparto, manual, ultCierre, iniciadoAt]);
+
+  useEffect(() => {
+    const ya = () => {if (borrRef.current) recBorrGuardar(borrRef.current);};
+    window.addEventListener('pagehide', ya);window.addEventListener('beforeunload', ya);
+    const vis = () => {if (document.visibilityState === 'hidden') ya();};document.addEventListener('visibilitychange', vis);
+    return () => {window.removeEventListener('pagehide', ya);window.removeEventListener('beforeunload', ya);document.removeEventListener('visibilitychange', vis);ya();};
+  }, []);
+  const soltarBorrador = () => {borrRef.current = null;setActivo(false);setGuardadoAt(null);setAvisoBorr(null);};
+
+  const pausar = () => {if (borrRef.current) recBorrGuardar(borrRef.current);soltarBorrador();setBorrs(recBorrLeer());setPaso('inicio');setSede("");setTesorero("");showToast("Recaudo guardado. Lo retomas cuando quieras.", "ok");};
+  const descartar = (d) => {if (!confirm("¿Descartar el recaudo sin terminar de " + d.sede + "?\n\nSe borra lo que se había digitado (" + (d.liqs || []).length + " liquidaciones). No se puede deshacer.")) return;
+    recBorrQuitar(d.sede);setBorrs(recBorrLeer());showToast("Borrador descartado", "ok");};
+
+  const continuar = async (d) => {
+    setBusy(true);
+    try {
+      let p = null,m = null,s = null,cs = null,fresco = true;
+      try {[p, m, s, cs] = await Promise.all([db.recLiqPendientes(d.sede, true), db.recMaquinas(d.sede), db.recSaldos(d.sede), db.recCiclos({ sede: d.sede }, true)]);}
+      catch (e) {fresco = false;}
+      let liqsN = d.liqs || [],pendN = d.pend || [],maqN = d.maquinas || [],prev = d.saldosPrev || {},dev = d.devBle || { rows: [], desde: null },fuera = [];
+      if (fresco) {
+        const ult = (cs || []).find((c) => c.estado === 'cerrado');const ultId = ult ? ult.id : null;
+        if (Object.prototype.hasOwnProperty.call(d, 'ultCierre') && (d.ultCierre || null) !== ultId) {
+          alert("Este recaudo guardado de " + d.sede + " ya no se puede continuar: la sede tuvo otro cierre después (" + (ult ? ult.fecha + " · " + (ult.tesorero || "") : "") + ").\n\nDescártalo e inicia un ciclo nuevo.");
+          return;
+        }
+
+        const porId = {};(p || []).forEach((x) => {porId[x.id] = x;});
+        liqsN = [];(d.liqs || []).forEach((l) => {
+          if (!l.id) {liqsN.push(l);return;}
+          const x = porId[l.id];if (!x) {fuera.push(l);return;}
+          liqsN.push({ ...l, operador: x.operador, num_recibo: x.num_recibo, tokens_base: x.tokens_base, tokens_vendidos: x.tokens_vendidos, dev_tokens: x.dev_tokens,
+            tokens_membresia: x.tokens_membresia, tokens_restantes: x.tokens_restantes, valor: x.valor, qr: x.qr, qr_verificado: x.qr_verificado, qr_sin_verificar: x.qr_sin_verificar,
+            devoluciones: x.devoluciones, efectivo: x.efectivo, observaciones: x.observaciones || "" });});
+        const dentro = {};liqsN.forEach((l) => {if (l.id) dentro[l.id] = 1;});
+        pendN = (p || []).filter((x) => !dentro[x.id]);
+
+        const byName = {};(m || []).forEach((x) => byName[x.nombre] = x);const dig = {};(d.maquinas || []).forEach((x) => dig[x.nombre] = x);
+        const nombres = m && m.length ? m.map((x) => x.nombre) : (d.maquinas || []).length ? (d.maquinas || []).map((x) => x.nombre) : MAQ_DEFAULT;
+        maqN = nombres.map((nm) => {const g = dig[nm] || {};return { nombre: nm,
+            gen_anterior: byName[nm] ? Number(byName[nm].gen_actual) || 0 : Number(g.gen_anterior) || 0,
+            gen_token_anterior: byName[nm] ? Number(byName[nm].gen_token_actual) || 0 : Number(g.gen_token_anterior) || 0,
+            gen_actual: g.gen_actual != null ? g.gen_actual : "", gen_token_actual: g.gen_token_actual != null ? g.gen_token_actual : "", token_dia: g.token_dia != null ? g.token_dia : "", mone_dia: g.mone_dia != null ? g.mone_dia : "" };});
+        prev = {};(s || []).forEach((x) => prev[x.operador] = Number(x.saldo) || 0);
+        try {const desdeISO = ult ? ult.created_at || new Date(ult.fecha + 'T23:59:59').toISOString() : new Date('2026-11-01T00:00:00').toISOString();
+          const rows = (await db.listDevolucionesBLE(desdeISO, new Date(Date.now() + 60000).toISOString())).filter((r) => r.estado === 'aplicado' && r.sede === d.sede);
+          dev = { rows, desde: desdeISO };} catch (e) {}
+      }
+      const sel = {};pendN.forEach((x) => {if ((d.impSel || {})[x.id]) sel[x.id] = true;});
+      setSede(d.sede);setTesorero(d.tesorero || "");setPend(pendN);setImpSel(sel);setLiqs(liqsN);setMaquinas(maqN);
+      setConteo(d.conteo || { tokens_fisicos: "", efectivo_total_monedas: "" });setGastos(d.gastos || []);setSaldosPrev(prev);setDevBle(dev);
+      setReparto(d.reparto || { modo: 'operadores', baseRecogida: "", baseNueva: "", ajusteTokens: "", ajusteMotivo: "" });setManual(d.manual || null);
+      setUltCierre(Object.prototype.hasOwnProperty.call(d, 'ultCierre') ? d.ultCierre : undefined);setIniciadoAt(d.iniciado || null);setGuardadoAt(d.guardado || null);
+      setAvisoBorr(fuera.length ? "Al retomar, " + fuera.length + (fuera.length === 1 ? " liquidación ya no estaba pendiente y se quitó" : " liquidaciones ya no estaban pendientes y se quitaron") + " (anulada o corregida por el cajero): " + fuera.map((l) => (l.num_recibo || "recibo") + " de " + l.operador).join(", ") + ". Revisa si hay una nueva para importar." : null);
+      setActivo(true);setPaso(REC_PASOS.includes(d.paso) ? d.paso : 'liquidaciones');
+      showToast(fresco ? "Recaudo retomado donde iba ✓" : "Recaudo retomado, pero sin conexión no pude actualizar las liquidaciones", fresco ? "ok" : "err");
+    } catch (e) {showToast("" + (e.message || e), "err");} finally {setBusy(false);}
+  };
+
   useEffect(() => {Promise.all([db.listSedes(), db.listEmpleados()]).then(([s, e]) => {setSedes(s);setEmps(e);}).catch(() => {});}, []);
 
   const tesoreros = emps.filter((e) => (e.rol === 'supervisor' || e.rol_admin === 'supervisor' || e.rol_admin === 'tesorero') && e.activo !== false);
@@ -12513,12 +12648,13 @@ function Recaudo({ showToast, quien, rol, descTok }) {
 
   const iniciar = async () => {
     if (!sede || !tesorero) {showToast("Elige sede y tesorero", "err");return;}
+    if (recBorrLeer()[sede]) {setBorrs(recBorrLeer());showToast("Ya hay un recaudo sin terminar de " + sede + ": continúalo o descártalo (arriba)", "err");return;}
     setBusy(true);
     try {
       const [p, m, s] = await Promise.all([db.recLiqPendientes(sede), db.recMaquinas(sede), db.recSaldos(sede)]);
-      setPend(p);setImpSel({});
+      setPend(p);setImpSel({});setUltCierre(undefined);setAvisoBorr(null);setManual(null);
 
-      try {const cs = await db.recCiclos({ sede });const ult = (cs || []).find((c) => c.estado === 'cerrado');
+      try {const cs = await db.recCiclos({ sede }, true);const ult = (cs || []).find((c) => c.estado === 'cerrado');setUltCierre(ult ? ult.id : null);
         const desdeISO = ult ? ult.created_at || new Date(ult.fecha + 'T23:59:59').toISOString() : new Date('2026-11-01T00:00:00').toISOString();
         const rows = (await db.listDevolucionesBLE(desdeISO, new Date(Date.now() + 60000).toISOString())).filter((r) => r.estado === 'aplicado' && r.sede === sede);
         setDevBle({ rows, desde: desdeISO });} catch (e) {setDevBle({ rows: [], desde: null });}
@@ -12531,6 +12667,7 @@ function Recaudo({ showToast, quien, rol, descTok }) {
         gen_actual: "", gen_token_actual: "", token_dia: "", mone_dia: "" })));
       setLiqs([]);setGastos([]);setConteo({ tokens_fisicos: "", efectivo_total_monedas: "" });
       setReparto({ modo: 'operadores', baseRecogida: "", baseNueva: String(baseConfigurada), ajusteTokens: "", ajusteMotivo: "" });
+      setIniciadoAt(new Date().toISOString());setGuardadoAt(null);setActivo(true);
       setPaso('liquidaciones');
     } catch (e) {showToast("" + (e.message || e), "err");} finally {setBusy(false);}
   };
@@ -12699,6 +12836,7 @@ function Recaudo({ showToast, quien, rol, descTok }) {
         producido: (Number(m.gen_actual) || 0) - m.gen_anterior, producido_tokens: (Number(m.gen_token_actual) || 0) - m.gen_token_anterior,
         token_dia: Number(m.token_dia) || 0, mone_dia: Number(m.mone_dia) || 0 }));
       const cicloId = await db.cerrarCiclo({ ciclo, liquidaciones, maquinas: maqs, gastos: gastos.filter((g) => g.concepto || g.monto), reparto: repObj });
+      recBorrQuitar(sede);soltarBorrador();setBorrs(recBorrLeer());
       if (repObj.descuentos.length) {
         try {await db.guardarDescuentos(repObj.descuentos.map((d) => ({ ciclo_id: cicloId || null, sede, operador: d.operador, valor: d.valor, motivo: d.motivo, fecha: ciclo.fecha, quincena: quincenaDe(ciclo.fecha), tesorero, concepto: d.concepto, detalle: d.detalle })));}
         catch (e) {showToast("Ciclo cerrado, pero no se guardaron los descuentos para nómina: " + (e.message || e), "err");}
@@ -12951,7 +13089,7 @@ function Recaudo({ showToast, quien, rol, descTok }) {
         !sub && rol === 'admin' && React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: abrirFrConfig }, "\uD83C\uDFED Franquicias"),
         !sub && paso === 'fr' && React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: verFrHistorial }, "\uD83D\uDCDA Historial"),
         !sub && paso !== 'fr' && React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: verHistorial }, "\uD83D\uDCDA Historial"),
-        sub && React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => setPaso(esFranquicia ? 'fr' : 'inicio') }, "\u2190 Volver")
+        sub && React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => setPaso(activo ? ultPaso : esFranquicia ? 'fr' : 'inicio') }, activo ? "← Volver al recaudo" : "← Volver")
         ));
     })(),
 
@@ -12959,6 +13097,19 @@ function Recaudo({ showToast, quien, rol, descTok }) {
     paso === 'descuentos' && React.createElement(DescuentosCentral, { token: descTok, quien: quien, showToast: showToast, sedes: sedes }),
 
 
+    paso === 'inicio' && Object.values(borrs).filter((d) => d && d.sede).sort((a, b) => String(b.guardado || "").localeCompare(String(a.guardado || ""))).map((d) =>
+    React.createElement("div", { key: d.sede, className: "card", style: { maxWidth: 460, marginBottom: 12, background: "var(--amber-d)", border: "1px solid rgba(37,99,235,.35)" } },
+    React.createElement("div", { className: "card-t", style: { color: "var(--amber)" } }, "\u23F8 Recaudo sin terminar \u2014 ", d.sede),
+    React.createElement("div", { style: { fontSize: 13, marginBottom: 10, lineHeight: 1.5 } }, "Tesorero ",
+    React.createElement("b", null, d.tesorero || "—"), " \xB7 iba en ", React.createElement("b", null, REC_PASO_LBL[d.paso] || "Liquidaciones"), " \xB7 ", (d.liqs || []).length, " ", (d.liqs || []).length === 1 ? "liquidación" : "liquidaciones",
+    React.createElement("div", { className: "muted" }, "Guardado ", recBorrCuando(d.guardado), " en este equipo")
+    ),
+    React.createElement("div", { style: { display: "flex", gap: 8 } },
+    React.createElement("button", { className: "btn btn-amber", style: { flex: 1 }, disabled: busy, onClick: () => continuar(d) }, busy ? "Cargando…" : "Continuar →"),
+    React.createElement("button", { className: "btn btn-ghost", disabled: busy, onClick: () => descartar(d) }, "Descartar")
+    )
+    )
+    ),
     paso === 'inicio' &&
     React.createElement("div", { className: "card", style: { maxWidth: 460 } },
     React.createElement("div", { className: "card-t" }, "Iniciar ciclo de recaudo"),
@@ -12987,7 +13138,14 @@ function Recaudo({ showToast, quien, rol, descTok }) {
     React.createElement("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 } },
     PASOS.map((p, i) => React.createElement("div", { key: p[0], onClick: () => setPaso(p[0]), style: { cursor: "pointer", padding: "6px 12px", borderRadius: 20, fontSize: 12, fontWeight: 700, background: i === idxPaso ? "var(--amber)" : "var(--sf2)", color: i === idxPaso ? "#fff" : i < idxPaso ? "var(--green)" : "var(--td)" } }, i < idxPaso ? "✓ " : "", p[1]))
     ),
-    React.createElement("div", { className: "muted", style: { marginBottom: 10 } }, sede, " \xB7 Tesorero ", tesorero),
+    React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 } },
+    React.createElement("div", { className: "muted" }, sede, " \xB7 Tesorero ", tesorero),
+    activo && (guardFalla ?
+    React.createElement("span", { style: { fontSize: 12, fontWeight: 700, color: "var(--red)" } }, "\u26A0 Este navegador no est\xE1 dejando guardar el avance") :
+    React.createElement("span", { className: "muted", style: { fontSize: 12 } }, "\uD83D\uDCBE ", guardadoAt ? "Guardado solo · " + new Date(guardadoAt).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' }) : "Se guarda solo")),
+    activo && React.createElement("button", { className: "btn btn-ghost btn-sm", style: { marginLeft: "auto" }, onClick: pausar, title: "El recaudo queda guardado y lo retomas despu\xE9s" }, "\u23F8 Guardar y salir")
+    ),
+    avisoBorr && React.createElement("div", { className: "card", style: { marginBottom: 10, background: "var(--red-d,#fee2e2)", border: "1px solid var(--red)", fontSize: 13 } }, "\u26A0 ", avisoBorr, " ", React.createElement("button", { className: "btn btn-ghost btn-sm", style: { marginLeft: 8 }, onClick: () => setAvisoBorr(null) }, "Entendido")),
 
 
     paso === 'liquidaciones' && React.createElement("div", null,
@@ -14019,6 +14177,7 @@ function Repuestos({ showToast, quien, rol }) {
   const [editing, setEditing] = useState(null);
   const [cargar, setCargar] = useState(null);
   const [cargarCant, setCargarCant] = useState("");
+  const [cargarCond, setCargarCond] = useState("nuevo");
   const [nuevaSol, setNuevaSol] = useState(null);
 
   const loadReps = () => db.listRepuestos().then(setReps).catch(() => setReps([]));
@@ -14026,8 +14185,11 @@ function Repuestos({ showToast, quien, rol }) {
   useEffect(() => {loadReps();loadSols();db.listSedes().then(setSedes).catch(() => {});}, []);
 
   const all = reps || [];
+
   const valorTotal = all.reduce((a, r) => a + (Number(r.stock) || 0) * (Number(r.costo) || 0), 0);
-  const bajos = all.filter((r) => Number(r.stock) <= Number(r.stock_minimo) && Number(r.stock_minimo) > 0);
+  const usadosTotal = all.reduce((a, r) => a + (Number(r.stock_usado) || 0), 0);
+  const hay = (r) => (Number(r.stock) || 0) + (Number(r.stock_usado) || 0);
+  const bajos = all.filter((r) => hay(r) <= Number(r.stock_minimo) && Number(r.stock_minimo) > 0);
   const solPend = sols.filter((s) => s.estado === 'pendiente').length;
 
   const guardarRep = async () => {
@@ -14036,7 +14198,7 @@ function Repuestos({ showToast, quien, rol }) {
     catch (e) {showToast("" + (e.message || e), "err");}
   };
   const borrarRep = async (r) => {if (!confirm("¿Quitar \"" + r.nombre + "\" del inventario?")) return;try {await db.deleteRepuesto(r.id);loadReps();} catch (e) {showToast("" + (e.message || e), "err");}};
-  const hacerCargar = async () => {const c = Number(cargarCant) || 0;if (c <= 0) {setCargar(null);return;}try {await db.cargarRepuesto(cargar.repuesto.id, c);setCargar(null);setCargarCant("");loadReps();showToast("Stock cargado", "ok");} catch (e) {showToast("" + (e.message || e), "err");}};
+  const hacerCargar = async () => {const c = Number(cargarCant) || 0;if (c <= 0) {setCargar(null);return;}try {await db.cargarRepuesto(cargar.repuesto.id, c, cargarCond);setCargar(null);setCargarCant("");loadReps();showToast(cargarCond === 'usado' ? "Usados cargados" : "Stock cargado", "ok");} catch (e) {showToast("" + (e.message || e), "err");}};
 
 
   const abrirSol = () => {const s0 = (sedes.find((x) => !x.es_bodega) || sedes[0] || {}).nombre || "";setNuevaSol({ sede: s0, nota: "", lineas: [{ key: uid(), repuesto_id: "", nombre: "", cantidad: 1 }] });};
@@ -14070,25 +14232,27 @@ function Repuestos({ showToast, quien, rol }) {
     sub === 'inventario' && React.createElement("div", null,
     React.createElement("div", { className: "cards", style: { display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 14 } },
     React.createElement("div", { className: "card", style: { flex: "1 1 160px" } }, React.createElement("div", { className: "muted" }, "Tipos de repuesto"), React.createElement("div", { style: { fontSize: 24, fontWeight: 800 } }, all.length)),
-    React.createElement("div", { className: "card", style: { flex: "1 1 160px" } }, React.createElement("div", { className: "muted" }, "Valor del inventario"), React.createElement("div", { style: { fontSize: 24, fontWeight: 800, color: "var(--green)" } }, money(valorTotal))),
+    React.createElement("div", { className: "card", style: { flex: "1 1 160px" } }, React.createElement("div", { className: "muted" }, "Valor del inventario"), React.createElement("div", { style: { fontSize: 24, fontWeight: 800, color: "var(--green)" } }, money(valorTotal)), React.createElement("div", { className: "muted", style: { fontSize: 11 } }, "solo repuestos nuevos")),
+    React.createElement("div", { className: "card", style: { flex: "1 1 160px" } }, React.createElement("div", { className: "muted" }, "Unidades usadas"), React.createElement("div", { style: { fontSize: 24, fontWeight: 800 } }, usadosTotal), React.createElement("div", { className: "muted", style: { fontSize: 11 } }, "no se valorizan")),
     React.createElement("div", { className: "card", style: { flex: "1 1 160px" } }, React.createElement("div", { className: "muted" }, "Stock bajo"), React.createElement("div", { style: { fontSize: 24, fontWeight: 800, color: bajos.length ? "var(--red)" : "var(--green)" } }, bajos.length))
     ),
-    esAdmin && React.createElement("div", { className: "toolbar" }, React.createElement("button", { className: "btn btn-amber btn-sm", style: { marginLeft: "auto" }, onClick: () => setEditing({ nombre: "", categoria: "", unidad: "unidad", costo: 0, stock: 0, stock_minimo: 0 }) }, "\uFF0B Nuevo repuesto")),
+    esAdmin && React.createElement("div", { className: "toolbar" }, React.createElement("button", { className: "btn btn-amber btn-sm", style: { marginLeft: "auto" }, onClick: () => setEditing({ nombre: "", categoria: "", unidad: "unidad", costo: "", stock: "", stock_usado: "", stock_minimo: "" }) }, "\uFF0B Nuevo repuesto")),
     reps === null ? React.createElement("div", { className: "empty" }, "Cargando\u2026") :
     React.createElement("div", { className: "card", style: { padding: 0, overflowX: "auto" } },
     React.createElement("table", { className: "tbl" },
-    React.createElement("thead", null, React.createElement("tr", null, React.createElement("th", null, "Repuesto"), React.createElement("th", null, "Categor\xEDa"), React.createElement("th", null, "Stock"), React.createElement("th", null, "Costo unit."), React.createElement("th", null, "Valor"), esAdmin && React.createElement("th", null))),
+    React.createElement("thead", null, React.createElement("tr", null, React.createElement("th", null, "Repuesto"), React.createElement("th", null, "Categor\xEDa"), React.createElement("th", null, "Nuevos"), React.createElement("th", null, "Usados"), React.createElement("th", null, "Costo unit."), React.createElement("th", { title: "Solo las unidades nuevas" }, "Valor"), esAdmin && React.createElement("th", null))),
     React.createElement("tbody", null,
-    all.length === 0 && React.createElement("tr", null, React.createElement("td", { colSpan: esAdmin ? 6 : 5 }, React.createElement("div", { className: "empty" }, "No hay repuestos. ", esAdmin ? "Agrega el primero." : ""))),
-    all.map((r) => {const bajo = Number(r.stock) <= Number(r.stock_minimo) && Number(r.stock_minimo) > 0;return (
+    all.length === 0 && React.createElement("tr", null, React.createElement("td", { colSpan: esAdmin ? 7 : 6 }, React.createElement("div", { className: "empty" }, "No hay repuestos. ", esAdmin ? "Agrega el primero." : ""))),
+    all.map((r) => {const bajo = hay(r) <= Number(r.stock_minimo) && Number(r.stock_minimo) > 0;return (
         React.createElement("tr", { key: r.id },
         React.createElement("td", { className: "row-name" }, r.nombre),
         React.createElement("td", { className: "muted" }, r.categoria || "—"),
         React.createElement("td", { style: { fontWeight: 700, color: bajo ? "var(--red)" : "var(--t)" } }, Number(r.stock) || 0, " ", r.unidad || "", bajo ? " ⚠" : ""),
+        React.createElement("td", { className: Number(r.stock_usado) ? "" : "muted", style: { fontWeight: Number(r.stock_usado) ? 700 : 400 } }, Number(r.stock_usado) ? Number(r.stock_usado) + " " + (r.unidad || "") : "—"),
         React.createElement("td", { className: "muted" }, money(r.costo)),
         React.createElement("td", { style: { fontWeight: 700 } }, money((Number(r.stock) || 0) * (Number(r.costo) || 0))),
         esAdmin && React.createElement("td", { style: { whiteSpace: "nowrap" } }, React.createElement("div", { className: "actions" },
-        React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => {setCargar({ repuesto: r });setCargarCant("");}, title: "Cargar stock (compra/entrada)" }, "\uFF0B Cargar"),
+        React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => {setCargar({ repuesto: r });setCargarCant("");setCargarCond("nuevo");}, title: "Cargar stock: entran unidades nuevas o usadas" }, "\uFF0B Cargar"),
         React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => setEditing({ ...r }) }, "Editar"),
         React.createElement("button", { className: "btn btn-danger btn-sm", onClick: () => borrarRep(r) }, "\u2715")
         ))
@@ -14140,9 +14304,16 @@ function Repuestos({ showToast, quien, rol }) {
     React.createElement("div", { style: { flex: "1 1 100px" } }, React.createElement("label", { className: "label" }, "Unidad"), React.createElement("input", { className: "input", value: editing.unidad || "", onChange: (e) => setEditing({ ...editing, unidad: e.target.value }), placeholder: "unidad" }))
     ),
     React.createElement("div", { style: { display: "flex", gap: 10, flexWrap: "wrap" } },
-    React.createElement("div", { style: { flex: "1 1 120px" } }, React.createElement("label", { className: "label" }, "Costo unitario"), React.createElement("input", { className: "input", type: "number", value: editing.costo, onChange: (e) => setEditing({ ...editing, costo: e.target.value }) })),
-    React.createElement("div", { style: { flex: "1 1 90px" } }, React.createElement("label", { className: "label" }, "Stock"), React.createElement("input", { className: "input", type: "number", value: editing.stock, onChange: (e) => setEditing({ ...editing, stock: e.target.value }) })),
-    React.createElement("div", { style: { flex: "1 1 90px" } }, React.createElement("label", { className: "label" }, "Stock m\xEDn."), React.createElement("input", { className: "input", type: "number", value: editing.stock_minimo, onChange: (e) => setEditing({ ...editing, stock_minimo: e.target.value }) }))
+    React.createElement("div", { style: { flex: "1 1 120px" } }, React.createElement("label", { className: "label" }, "Costo unitario (nuevo)"), React.createElement("input", { className: "input", type: "number", min: "0", value: editing.costo, onChange: (e) => setEditing({ ...editing, costo: e.target.value }), placeholder: "0" })),
+    React.createElement("div", { style: { flex: "1 1 90px" } }, React.createElement("label", { className: "label" }, "Stock m\xEDn."), React.createElement("input", { className: "input", type: "number", min: "0", value: editing.stock_minimo, onChange: (e) => setEditing({ ...editing, stock_minimo: e.target.value }), placeholder: "0" }))
+    ),
+    React.createElement("div", { style: { display: "flex", gap: 10, flexWrap: "wrap" } },
+    React.createElement("div", { style: { flex: "1 1 120px" } }, React.createElement("label", { className: "label" }, "\uD83C\uDD95 Cantidad nueva"), React.createElement("input", { className: "input", type: "number", min: "0", value: editing.stock, onChange: (e) => setEditing({ ...editing, stock: e.target.value }), placeholder: "0" })),
+    React.createElement("div", { style: { flex: "1 1 120px" } }, React.createElement("label", { className: "label" }, "\u267B\uFE0F Cantidad usada"), React.createElement("input", { className: "input", type: "number", min: "0", value: editing.stock_usado == null ? "" : editing.stock_usado, onChange: (e) => setEditing({ ...editing, stock_usado: e.target.value }), placeholder: "0" }))
+    ),
+    React.createElement("div", { className: "card", style: { marginBottom: 10, padding: "8px 12px", display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", fontSize: 13 } },
+    React.createElement("span", { className: "muted" }, "Solo las unidades nuevas suman al valor del inventario."),
+    React.createElement("b", null, "Valor: ", money((Number(editing.stock) || 0) * (Number(editing.costo) || 0)))
     ),
     React.createElement("div", { className: "modal-actions" },
     React.createElement("button", { className: "btn btn-ghost", onClick: () => setEditing(null) }, "Cancelar"),
@@ -14157,8 +14328,13 @@ function Repuestos({ showToast, quien, rol }) {
     React.createElement("div", { className: "modal-bg", onClick: () => setCargar(null) },
     React.createElement("div", { className: "modal", onClick: (e) => e.stopPropagation(), style: { maxWidth: 360 } },
     React.createElement("div", { className: "modal-t" }, "\uFF0B Cargar stock \u2014 ", cargar.repuesto.nombre),
-    React.createElement("div", { className: "muted", style: { marginBottom: 8 } }, "Stock actual: ", React.createElement("b", null, Number(cargar.repuesto.stock) || 0), ". \xBFCu\xE1ntas unidades entran?"),
-    React.createElement("input", { className: "input", type: "number", autoFocus: true, value: cargarCant, onChange: (e) => setCargarCant(e.target.value), placeholder: "Cantidad que entra" }),
+    React.createElement("div", { className: "muted", style: { marginBottom: 8 } }, "Hay ", React.createElement("b", null, Number(cargar.repuesto.stock) || 0), " nuevos y ", React.createElement("b", null, Number(cargar.repuesto.stock_usado) || 0), " usados. \xBFQu\xE9 entra?"),
+    React.createElement("div", { style: { display: "flex", gap: 6, marginBottom: 10 } },
+    React.createElement("button", { className: "btn btn-sm " + (cargarCond === 'nuevo' ? 'btn-amber' : 'btn-ghost'), style: { flex: 1 }, onClick: () => setCargarCond('nuevo') }, "\uD83C\uDD95 Nuevo"),
+    React.createElement("button", { className: "btn btn-sm " + (cargarCond === 'usado' ? 'btn-amber' : 'btn-ghost'), style: { flex: 1 }, onClick: () => setCargarCond('usado') }, "\u267B\uFE0F Usado")
+    ),
+    React.createElement("input", { className: "input", type: "number", min: "0", autoFocus: true, value: cargarCant, onChange: (e) => setCargarCant(e.target.value), placeholder: "Cantidad que entra" }),
+    React.createElement("div", { className: "muted", style: { fontSize: 12, marginBottom: 8 } }, cargarCond === 'usado' ? "Los usados se cuentan, pero no suman al valor del inventario." : "Los nuevos suman al valor del inventario (cantidad × costo unitario)."),
     React.createElement("div", { className: "modal-actions" },
     React.createElement("button", { className: "btn btn-ghost", onClick: () => setCargar(null) }, "Cancelar"),
     React.createElement("button", { className: "btn btn-amber", onClick: hacerCargar }, "Cargar")
@@ -14206,9 +14382,9 @@ function Repuestos({ showToast, quien, rol }) {
 
 
 
-function NuevaTareaModal({ sedes, emps, quien, defSede, onClose, onCreated, showToast }) {
+function NuevaTareaModal({ sedes, emps, quien, defSede, defPersona, defFecha, onClose, onCreated, showToast }) {
   const sede0 = defSede || (sedes.find((s) => !s.es_bodega) || sedes[0] || {}).nombre || "";
-  const [n, setN] = useState({ titulo: "", descripcion: "", prioridad: "normal", fecha_limite: "", modo: "persona", sede: sede0, persona: "" });
+  const [n, setN] = useState({ titulo: "", descripcion: "", prioridad: "normal", fecha_limite: defFecha || "", modo: "persona", sede: sede0, persona: defPersona || "" });
   const [busy, setBusy] = useState(false);
   const activos = emps.filter((e) => e.activo !== false);
   const deSede = (s) => activos.filter((e) => (e.sedes || []).includes(s));
@@ -14325,6 +14501,224 @@ function NuevaTareaModal({ sedes, emps, quien, defSede, onClose, onCreated, show
 
 }
 
+
+
+
+
+
+const TS_DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+const TS_MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+const TS_COL = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#db2777", "#0891b2", "#65a30d", "#ea580c", "#4f46e5", "#0d9488", "#b45309", "#be123c", "#475569", "#9333ea"];
+const tsFecha = (s) => {const [y, m, d] = String(s).split('-').map(Number);return new Date(y, m - 1, d);};
+const tsSuma = (s, n) => {const d = tsFecha(s);d.setDate(d.getDate() + n);return fLocalDia(d);};
+const tsLunes = (s) => tsSuma(s, -((tsFecha(s).getDay() + 6) % 7));
+const tsK = (n) => String(n || "").trim().replace(/\s+/g, " ").toLowerCase();
+const tsCorta = (s) => {const d = tsFecha(s);return d.getDate() + " " + TS_MES[d.getMonth()];};
+
+function TareasSemana({ tareas, emps, sedes, hoy, semIni, setSemIni, quienes, setQuienes, asigF, onMover, onAbrir, onNueva, onToggle }) {
+  const [sobre, setSobre] = useState(null);
+  const [arrastra, setArrastra] = useState(null);
+  const dias = [0, 1, 2, 3, 4, 5, 6].map((i) => tsSuma(semIni, i)),fin = dias[6];
+  const activos = (emps || []).filter((e) => e.activo !== false && !e.archivado);
+  const empDe = {};activos.forEach((e) => {empDe[tsK(e.nombre)] = e;});
+  const esSup = (e) => e.rol === 'supervisor' || e.rol_admin === 'supervisor';
+  const colorSede = (n) => {const i = (sedes || []).findIndex((s) => s.nombre === n);return TS_COL[(i < 0 ? TS_COL.length - 2 : i) % TS_COL.length];};
+  const enBandeja = (t) => t.estado !== 'hecha' && (!t.fecha_limite || t.fecha_limite < semIni);
+  const enSemana = (t) => t.fecha_limite && t.fecha_limite >= semIni && t.fecha_limite <= fin;
+
+
+  const filas = new Map();
+  if (asigF) filas.set(tsK(asigF), (empDe[tsK(asigF)] || {}).nombre || asigF);else
+  if (quienes === 'sup') activos.filter(esSup).sort((a, b) => a.nombre.localeCompare(b.nombre)).forEach((e) => filas.set(tsK(e.nombre), e.nombre));else
+  (tareas || []).filter((t) => enSemana(t) || enBandeja(t)).map((t) => tsK(t.asignado_a)).filter((k, i, a) => a.indexOf(k) === i).
+  map((k) => ({ k, n: (empDe[k] || {}).nombre || ((tareas || []).find((t) => tsK(t.asignado_a) === k) || {}).asignado_a.trim(), sup: empDe[k] && esSup(empDe[k]) ? 0 : 1 })).
+  sort((a, b) => a.sup - b.sup || a.n.localeCompare(b.n)).forEach((x) => filas.set(x.k, x.n));
+  const orden = (a, b) => (a.estado === 'hecha') - (b.estado === 'hecha') || (b.prioridad === 'alta') - (a.prioridad === 'alta') || String(a.created_at || "").localeCompare(String(b.created_at || ""));
+  const de = (k, dia) => (tareas || []).filter((t) => tsK(t.asignado_a) === k && (dia === null ? enBandeja(t) : t.fecha_limite === dia)).sort(orden);
+  const enVista = (tareas || []).filter((t) => filas.has(tsK(t.asignado_a)) && (enSemana(t) || enBandeja(t)));
+  const sedesVista = [...new Set(enVista.map((t) => t.sede))].sort();
+
+  const soltar = (k, dia) => {
+    const t = (tareas || []).find((x) => x.id === arrastra);setSobre(null);setArrastra(null);
+    if (!t) return;
+    const mismaPersona = tsK(t.asignado_a) === k,mismaFecha = (t.fecha_limite || null) === dia;
+    if (mismaPersona && (mismaFecha || dia === null && enBandeja(t))) return;
+    onMover(t, { persona: mismaPersona ? null : filas.get(k), fecha: dia });
+  };
+  const celda = (k, dia) => {
+    const id = k + "|" + (dia || "x"),lista = de(k, dia);
+    return (
+      React.createElement("td", { key: id, className: "tsem-c" + (dia === hoy ? " hoy" : "") + (dia === null ? " bandeja" : "") + (sobre === id ? " sobre" : ""),
+        onDragOver: (e) => {if (arrastra) {e.preventDefault();if (sobre !== id) setSobre(id);}},
+        onDragLeave: () => {if (sobre === id) setSobre(null);},
+        onDrop: (e) => {e.preventDefault();soltar(k, dia);} },
+      lista.map((t) => {
+        const ps = Array.isArray(t.pasos) ? t.pasos : [],nok = ps.filter((p) => p.ok).length,hecha = t.estado === 'hecha';
+        const venc = !hecha && t.fecha_limite && t.fecha_limite < hoy;
+        return (
+          React.createElement("div", { key: t.id, className: "tsem-card" + (hecha ? " hecha" : "") + (arrastra === t.id ? " arrastra" : ""), draggable: true,
+            style: { borderLeftColor: colorSede(t.sede) }, title: t.titulo + (t.descripcion ? "\n" + t.descripcion : ""),
+            onDragStart: (e) => {e.dataTransfer.effectAllowed = 'move';try {e.dataTransfer.setData('text/plain', String(t.id));} catch (_) {}setArrastra(t.id);},
+            onDragEnd: () => {setArrastra(null);setSobre(null);},
+            onClick: () => onAbrir(t) },
+          React.createElement("div", { className: "tsem-ck", title: "Marcar hecha / pendiente", onClick: (e) => {e.stopPropagation();onToggle(t);} }, hecha ? "✓" : ""),
+          React.createElement("div", { style: { minWidth: 0, flex: 1 } },
+          React.createElement("div", { className: "tsem-tit" }, t.titulo),
+          React.createElement("div", { className: "tsem-meta" }, React.createElement("span", { style: { color: colorSede(t.sede), fontWeight: 700 } }, t.sede),
+          t.prioridad === 'alta' && !hecha && React.createElement("span", { style: { color: "var(--red)", fontWeight: 700 } }, " \xB7 \u25CF alta"),
+          ps.length > 0 && React.createElement("span", null, " \xB7 \u2611 ", nok, "/", ps.length),
+          dia === null && (t.fecha_limite ? React.createElement("span", { style: { color: "var(--red)", fontWeight: 700 } }, " \xB7 era para el ", tsCorta(t.fecha_limite)) : React.createElement("span", null, " \xB7 sin fecha")),
+          dia !== null && venc && React.createElement("span", { style: { color: "var(--red)", fontWeight: 700 } }, " \xB7 vencida")
+          )
+          )
+          ));
+      }),
+      dia !== null && React.createElement("button", { type: "button", className: "tsem-add", title: "Nueva tarea aqu\xED", onClick: () => onNueva({ persona: filas.get(k), fecha: dia }) }, "\uFF0B")
+      ));
+  };
+  const rango = tsFecha(semIni).getMonth() === tsFecha(fin).getMonth() ?
+  tsFecha(semIni).getDate() + " al " + tsCorta(fin) : tsCorta(semIni) + " al " + tsCorta(fin);
+
+  return (
+    React.createElement("div", null,
+    React.createElement("div", { className: "toolbar", style: { gap: 8, flexWrap: "wrap", marginBottom: 10 } },
+    React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => setSemIni(tsSuma(semIni, -7)), title: "Semana anterior" }, "\u25C0"),
+    React.createElement("div", { style: { fontWeight: 800, color: "var(--tb)", minWidth: 170, textAlign: "center" } }, "Semana del ", rango),
+    React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => setSemIni(tsSuma(semIni, 7)), title: "Semana siguiente" }, "\u25B6"),
+    semIni !== tsLunes(hoy) && React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => setSemIni(tsLunes(hoy)) }, "Esta semana"),
+    !asigF &&
+    React.createElement("select", { className: "select", style: { maxWidth: 260, margin: "0 0 0 auto" }, value: quienes, onChange: (e) => setQuienes(e.target.value) },
+    React.createElement("option", { value: "sup" }, "\uD83D\uDD27 Supervisores de mantenimiento"),
+    React.createElement("option", { value: "todos" }, "\uD83D\uDC65 Todos los que tienen tareas")
+    )
+    ),
+    filas.size === 0 ?
+    React.createElement("div", { className: "card", style: { textAlign: "center" } }, quienes === 'sup' && !asigF ? "No hay supervisores de mantenimiento activos." : "Nadie tiene tareas en esta semana ni pendientes por programar.") :
+
+    React.createElement("div", { className: "tsem-wrap" },
+    React.createElement("table", { className: "tsem" },
+    React.createElement("thead", null, React.createElement("tr", null,
+    React.createElement("th", { className: "tsem-nom" }, "Persona"),
+    React.createElement("th", null, "Por programar", React.createElement("small", null, "sin fecha o atrasadas")),
+    dias.map((d, i) => React.createElement("th", { key: d, className: d === hoy ? "hoy" : "" }, TS_DIAS[i], React.createElement("small", null, tsCorta(d), d === hoy ? " · hoy" : "")))
+    )),
+    React.createElement("tbody", null,
+    [...filas.entries()].map(([k, nombre]) => {
+      const sem = (tareas || []).filter((t) => tsK(t.asignado_a) === k && enSemana(t)),ok = sem.filter((t) => t.estado === 'hecha').length;
+      return (
+        React.createElement("tr", { key: k },
+        React.createElement("th", { className: "tsem-nom" }, nombre, React.createElement("small", null, sem.length ? ok + " de " + sem.length + " hechas" : "sin tareas esta semana")),
+        celda(k, null),
+        dias.map((d) => celda(k, d))
+        ));
+    })
+    )
+    )
+    ),
+    React.createElement("div", { className: "tsem-ley" },
+    sedesVista.map((s) => React.createElement("span", { key: s }, React.createElement("i", { style: { background: colorSede(s) } }), s)),
+    React.createElement("span", { style: { marginLeft: "auto" } }, "Arrastra una tarjeta a otro d\xEDa o a otra persona \xB7 toca una tarjeta para ajustarla \xB7 \uFF0B crea una tarea en ese d\xEDa")
+    )
+    ));
+
+}
+
+
+function TareaEditarModal({ t, sedes, emps, onClose, onGuardar, onBorrar, showToast }) {
+  const [f, setF] = useState({ titulo: t.titulo || "", descripcion: t.descripcion || "", sede: t.sede || "", fecha_limite: t.fecha_limite || "", prioridad: t.prioridad || "normal", asignado_a: t.asignado_a || "" });
+  const [pasos, setPasos] = useState(Array.isArray(t.pasos) ? t.pasos.map((p) => ({ t: p.t, ok: !!p.ok })) : []);
+  const [pasoTxt, setPasoTxt] = useState("");
+  const [hecha, setHecha] = useState(t.estado === 'hecha');
+  const [busy, setBusy] = useState(false);
+  const activos = (emps || []).filter((e) => e.activo !== false && !e.archivado);
+  const enLista = activos.some((e) => e.nombre === f.asignado_a);
+  const sedeEnLista = (sedes || []).some((s) => s.nombre === f.sede);
+  const partir = (txt) => txt.split(/\r?\n/).map((x) => x.replace(/^\s*[-•*\d.)]+\s*/, "").trim()).filter(Boolean);
+  const addPaso = () => {const n = partir(pasoTxt);if (!n.length) return;setPasos((p) => [...p, ...n.map((x) => ({ t: x, ok: false }))]);setPasoTxt("");setHecha(false);};
+  const marcarTodo = (v) => {setHecha(v);setPasos((p) => p.map((x) => ({ ...x, ok: v })));};
+  const tickPaso = (i) => setPasos((p) => {const a = p.map((x, j) => j === i ? { ...x, ok: !x.ok } : x);setHecha(a.length > 0 && a.every((x) => x.ok));return a;});
+  const guardar = async () => {
+    const titulo = f.titulo.trim();
+    if (!titulo) {showToast("Ponle un título a la tarea", "err");return;}
+    if (!f.sede) {showToast("Elige la sede", "err");return;}
+    if (!f.asignado_a) {showToast("Elige a quién se la asignas", "err");return;}
+    const lista = [...pasos, ...partir(pasoTxt).map((x) => ({ t: x, ok: false }))].map((p) => ({ t: String(p.t || "").trim(), ok: !!p.ok })).filter((p) => p.t);
+    const estado = lista.length ? lista.every((p) => p.ok) ? 'hecha' : 'pendiente' : hecha ? 'hecha' : 'pendiente';
+    const e = activos.find((x) => x.nombre === f.asignado_a);
+    setBusy(true);
+    try {
+      await onGuardar(t, { titulo, descripcion: f.descripcion.trim() || null, sede: f.sede, fecha_limite: f.fecha_limite || null, prioridad: f.prioridad,
+        asignado_a: f.asignado_a, asignado_rol: e ? e.rol : t.asignado_rol || null, pasos: lista.length ? lista : null, estado,
+        completado_at: estado === 'hecha' ? t.estado === 'hecha' && t.completado_at || new Date().toISOString() : null });
+      onClose();
+    } catch (err) {showToast("" + (err.message || err), "err");} finally {setBusy(false);}
+  };
+  return (
+    React.createElement("div", { className: "modal-bg", onClick: () => !busy && onClose() },
+    React.createElement("div", { className: "modal", onClick: (e) => e.stopPropagation() },
+    React.createElement("div", { className: "modal-t" }, "\u270F\uFE0F Ajustar tarea"),
+    React.createElement("label", { className: "label" }, "T\xEDtulo"),
+    React.createElement("input", { className: "input", value: f.titulo, onChange: (e) => setF({ ...f, titulo: e.target.value }) }),
+    React.createElement("label", { className: "label" }, "Descripci\xF3n / instrucciones (opcional)"),
+    React.createElement("input", { className: "input", value: f.descripcion, onChange: (e) => setF({ ...f, descripcion: e.target.value }) }),
+    React.createElement("div", { style: { display: "flex", gap: 10, flexWrap: "wrap" } },
+    React.createElement("div", { style: { flex: "1 1 160px" } },
+    React.createElement("label", { className: "label" }, "Persona"),
+    React.createElement("select", { className: "select", value: f.asignado_a, onChange: (e) => setF({ ...f, asignado_a: e.target.value }) },
+    !enLista && f.asignado_a && React.createElement("option", { value: f.asignado_a }, f.asignado_a),
+    activos.map((e) => React.createElement("option", { key: e.id, value: e.nombre }, e.nombre, " (", e.rol, ")"))
+    )
+    ),
+    React.createElement("div", { style: { flex: "1 1 130px" } },
+    React.createElement("label", { className: "label" }, "D\xEDa"),
+    React.createElement("input", { className: "input", type: "date", value: f.fecha_limite, onChange: (e) => setF({ ...f, fecha_limite: e.target.value }) })
+    )
+    ),
+    React.createElement("div", { style: { display: "flex", gap: 10, flexWrap: "wrap" } },
+    React.createElement("div", { style: { flex: "1 1 160px" } },
+    React.createElement("label", { className: "label" }, "Sede"),
+    React.createElement("select", { className: "select", value: f.sede, onChange: (e) => setF({ ...f, sede: e.target.value }) },
+    !sedeEnLista && f.sede && React.createElement("option", { value: f.sede }, f.sede),
+    (sedes || []).map((s) => React.createElement("option", { key: s.id, value: s.nombre }, s.nombre, s.es_bodega ? " (bodega)" : ""))
+    )
+    ),
+    React.createElement("div", { style: { flex: "1 1 130px" } },
+    React.createElement("label", { className: "label" }, "Prioridad"),
+    React.createElement("select", { className: "select", value: f.prioridad, onChange: (e) => setF({ ...f, prioridad: e.target.value }) },
+    React.createElement("option", { value: "alta" }, "Alta"), React.createElement("option", { value: "normal" }, "Normal"), React.createElement("option", { value: "baja" }, "Baja")
+    )
+    )
+    ),
+    React.createElement("label", { className: "label" }, "Pasos (opcional)"),
+    React.createElement("div", { className: "card", style: { marginBottom: 12, padding: "10px 12px" } },
+    pasos.map((p, i) =>
+    React.createElement("div", { key: i, style: { display: "flex", alignItems: "center", gap: 6, marginBottom: 5 } },
+    React.createElement("div", { onClick: () => tickPaso(i), title: "Tachar / destachar", style: { cursor: "pointer", width: 20, height: 20, borderRadius: 6, flexShrink: 0, border: "2px solid " + (p.ok ? "var(--green)" : "var(--bd2)"), background: p.ok ? "var(--green)" : "transparent", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 900 } }, p.ok ? "✓" : ""),
+    React.createElement("input", { className: "input", style: { margin: 0, padding: "7px 10px", fontSize: 13, textDecoration: p.ok ? "line-through" : "none" }, value: p.t, onChange: (e) => setPasos((a) => a.map((x, j) => j === i ? { ...x, t: e.target.value } : x)) }),
+    React.createElement("button", { className: "btn btn-ghost btn-sm", style: { flexShrink: 0, padding: "4px 8px" }, onClick: () => setPasos((a) => a.filter((_, j) => j !== i)), title: "Quitar paso" }, "\u2715")
+    )
+    ),
+    React.createElement("div", { style: { display: "flex", gap: 8 } },
+    React.createElement("input", { className: "input", style: { margin: 0 }, value: pasoTxt, onChange: (e) => setPasoTxt(e.target.value),
+      onKeyDown: (e) => {if (e.key === 'Enter') {e.preventDefault();addPaso();}}, placeholder: "Otro paso\u2026 (Enter para agregar)" }),
+    React.createElement("button", { className: "btn btn-ghost btn-sm", style: { flexShrink: 0 }, onClick: addPaso }, "\uFF0B Paso")
+    )
+    ),
+    React.createElement("label", { className: "check", style: { display: "flex", gap: 8, alignItems: "center", marginBottom: 6, cursor: "pointer" } },
+    React.createElement("input", { type: "checkbox", checked: hecha, onChange: (e) => marcarTodo(e.target.checked) }),
+    React.createElement("span", null, "Tarea hecha", pasos.length ? " (marca todos los pasos)" : "")
+    ),
+    t.grupo_id && React.createElement("div", { className: "muted", style: { marginBottom: 6 } }, "Esta tarea se asign\xF3 a varias personas: el ajuste aplica solo a la de ", t.asignado_a, "."),
+    React.createElement("div", { className: "modal-actions" },
+    React.createElement("button", { className: "btn btn-danger", disabled: busy, style: { marginRight: "auto" }, onClick: () => {onBorrar(t);onClose();} }, "Borrar"),
+    React.createElement("button", { className: "btn btn-ghost", disabled: busy, onClick: onClose }, "Cancelar"),
+    React.createElement("button", { className: "btn btn-amber", disabled: busy, onClick: guardar }, busy ? "Guardando…" : "Guardar")
+    )
+    )
+    ));
+
+}
+
 function Tareas({ showToast, quien, rol, onTareasChange }) {
   const [sedes, setSedes] = useState([]);
   const [emps, setEmps] = useState([]);
@@ -14334,6 +14728,14 @@ function Tareas({ showToast, quien, rol, onTareasChange }) {
   const [tareas, setTareas] = useState(null);
   const [nueva, setNueva] = useState(false);
   const [abierto, setAbierto] = useState(null);
+  const [vista, setVista] = useState(() => {try {return localStorage.getItem('pz_tareas_vista') || 'semana';} catch (e) {return 'semana';}});
+  const [semIni, setSemIni] = useState(() => tsLunes(fLocalDia(new Date())));
+  const [quienes, setQuienes] = useState('sup');
+  const [editar, setEditar] = useState(null);
+  const [nuevaDef, setNuevaDef] = useState(null);
+  const verVista = (v) => {setVista(v);try {localStorage.setItem('pz_tareas_vista', v);} catch (e) {}};
+
+  useEffect(() => {document.body.classList.toggle('pz-ancha', vista === 'semana');return () => document.body.classList.remove('pz-ancha');}, [vista]);
 
   useEffect(() => {Promise.all([db.listSedes(), db.listEmpleados()]).then(([s, e]) => {setSedes(s);setEmps(e);}).catch(() => {});}, []);
   const load = async () => {
@@ -14386,7 +14788,21 @@ function Tareas({ showToast, quien, rol, onTareasChange }) {
     }
   };
 
-  const abrirNueva = () => setNueva(true);
+  const abrirNueva = (def) => {setNuevaDef(def && def.fecha ? def : null);setNueva(true);};
+
+  const mover = async (t, { persona, fecha }) => {
+    const campos = { fecha_limite: fecha || null };
+    if (persona) {const e = emps.find((x) => x.nombre === persona);campos.asignado_a = persona;campos.asignado_rol = e ? e.rol : t.asignado_rol || null;}
+    setTareas((prev) => prev.map((x) => x.id === t.id ? { ...x, ...campos } : x));
+    try {await db.updateTarea(t.id, campos);onTareasChange && onTareasChange();
+      showToast(persona ? "Pasó a " + persona + (fecha ? " · " + tsCorta(fecha) : "") : fecha ? "Movida al " + tsCorta(fecha) : "Quedó por programar", "ok");}
+    catch (e) {showToast("" + (e.message || e), "err");load();}
+  };
+  const guardarAjuste = async (t, campos) => {
+    await db.updateTarea(t.id, campos);
+    setTareas((prev) => prev.map((x) => x.id === t.id ? { ...x, ...campos } : x));
+    onTareasChange && onTareasChange();showToast("Tarea ajustada ✓", "ok");
+  };
 
   const prioPill = (p) => p === 'alta' ? React.createElement("span", { className: "pill pill-off", style: { marginLeft: 6 } }, "Alta") : p === 'baja' ? React.createElement("span", { className: "pill", style: { marginLeft: 6, background: "var(--sf3)", color: "var(--td)" } }, "Baja") : null;
   const dueLabel = (t) => {
@@ -14441,6 +14857,7 @@ function Tareas({ showToast, quien, rol, onTareasChange }) {
       t.creado_por && React.createElement("span", null, "\xB7 cre\xF3 ", t.creado_por)
       )
       ),
+      React.createElement("button", { className: "btn btn-ghost btn-sm", style: { flexShrink: 0 }, onClick: () => setEditar(t), title: "Ajustar" }, "\u270F\uFE0F"),
       React.createElement("button", { className: "btn btn-ghost btn-sm", style: { flexShrink: 0 }, onClick: () => borrar(t), title: "Borrar" }, "\u2715")
       ));
 
@@ -14450,7 +14867,9 @@ function Tareas({ showToast, quien, rol, onTareasChange }) {
     React.createElement("div", null,
     React.createElement("div", { className: "toolbar" },
     React.createElement("div", { className: "sec-title", style: { marginRight: "auto" } }, "Tareas"),
-    React.createElement("button", { className: "btn btn-amber btn-sm", onClick: abrirNueva }, "\uFF0B Nueva tarea")
+    React.createElement("button", { className: "btn btn-sm " + (vista === 'semana' ? 'btn-amber' : 'btn-ghost'), onClick: () => verVista('semana') }, "\uD83D\uDDD3\uFE0F Semana"),
+    React.createElement("button", { className: "btn btn-sm " + (vista === 'lista' ? 'btn-amber' : 'btn-ghost'), onClick: () => verVista('lista') }, "\uD83D\uDCCB Lista"),
+    React.createElement("button", { className: "btn btn-amber btn-sm", onClick: () => abrirNueva() }, "\uFF0B Nueva tarea")
     ),
 
     React.createElement("div", { className: "cards", style: { display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 14 } },
@@ -14471,7 +14890,11 @@ function Tareas({ showToast, quien, rol, onTareasChange }) {
     )
     ),
 
-    tareas === null ? React.createElement("div", { className: "empty" }, "Cargando\u2026") :
+    tareas === null ? React.createElement("div", { className: "empty" }, "Cargando\u2026") : vista === 'semana' ?
+    React.createElement(TareasSemana, { tareas: all, emps: emps, sedes: sedes, hoy: hoy, semIni: semIni, setSemIni: setSemIni,
+      quienes: quienes, setQuienes: setQuienes, asigF: asigF,
+      onMover: mover, onAbrir: setEditar, onNueva: abrirNueva, onToggle: toggle }) :
+
     React.createElement("div", null,
     vencidas.length > 0 && React.createElement("div", { className: "sec-title", style: { margin: "14px 0 8px", color: "var(--red)" } }, "\uD83D\uDD34 Vencidas (", vencidas.length, ")"),
     vencidas.map((t) => React.createElement(Fila, { key: t.id, t: t })),
@@ -14489,7 +14912,8 @@ function Tareas({ showToast, quien, rol, onTareasChange }) {
     ),
 
 
-    nueva && React.createElement(NuevaTareaModal, { sedes: sedes, emps: emps, quien: quien, defSede: sedeF, onClose: () => setNueva(false), onCreated: () => {load();onTareasChange && onTareasChange();}, showToast: showToast })
+    nueva && React.createElement(NuevaTareaModal, { sedes: sedes, emps: emps, quien: quien, defSede: sedeF, defPersona: nuevaDef && nuevaDef.persona, defFecha: nuevaDef && nuevaDef.fecha, onClose: () => {setNueva(false);setNuevaDef(null);}, onCreated: () => {load();onTareasChange && onTareasChange();}, showToast: showToast }),
+    editar && React.createElement(TareaEditarModal, { t: editar, sedes: sedes, emps: emps, onClose: () => setEditar(null), onGuardar: guardarAjuste, onBorrar: borrar, showToast: showToast })
     ));
 
 }

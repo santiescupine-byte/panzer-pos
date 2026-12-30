@@ -121,6 +121,30 @@
     .toast.ok{background:var(--green);color:#fff;}
     .toast.err{background:var(--red);color:#fff;}
     .empty{text-align:center;padding:40px 20px;color:var(--td);}
+    /* Documentos para el personal (2026-12-30): lector a pantalla completa, con hoja clara para leer */
+    .doc-lector{position:fixed;inset:0;z-index:5000;background:#e9edf3;display:flex;flex-direction:column;}
+    .doc-lector-top{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#0f1520;color:#fff;flex-shrink:0;}
+    .doc-lector-tit{flex:1;min-width:0;font-weight:800;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .doc-btn{background:#1c2640;border:1px solid #2d3d5a;color:#fff;border-radius:10px;padding:9px 12px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap;font-family:inherit;}
+    .doc-indice{position:absolute;top:58px;right:8px;width:min(520px,calc(100% - 16px));max-height:72vh;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.35);z-index:2;padding:6px;}
+    .doc-ind-item{display:block;width:100%;text-align:left;background:none;border:none;border-bottom:1px solid #eef2f7;padding:11px 10px;font-size:14px;font-weight:700;color:#0f172a;cursor:pointer;font-family:inherit;}
+    .doc-ind-item.n2{font-weight:500;padding-left:24px;}
+    .doc-lector-body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 10px 48px;}
+    .doc-pos{max-width:820px;margin:0 auto;background:#fff;color:#1a1f2b;border-radius:10px;padding:26px 24px;line-height:1.6;box-shadow:0 1px 4px rgba(0,0,0,.12);font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-weight:400;overflow-wrap:break-word;}
+    .doc-pos p{margin:0 0 .8em;text-align:justify;}
+    .doc-pos h1,.doc-pos h2,.doc-pos h3{text-align:center;line-height:1.3;margin:1.5em 0 .6em;color:#0f172a;font-weight:800;}
+    .doc-pos h1{font-size:1.2em;}.doc-pos h2{font-size:1.3em;}.doc-pos h3{font-size:1.05em;}
+    .doc-pos h4{font-size:1em;margin:1.1em 0 .4em;color:#0f172a;font-weight:800;}
+    .doc-pos>*:first-child{margin-top:0;}
+    .doc-pos h2+h4,.doc-pos h2+h4+p,.doc-pos h2+p{text-align:center;margin-top:0;}
+    .doc-pos ul,.doc-pos ol{margin:0 0 .8em;padding-left:1.5em;}.doc-pos li{margin-bottom:.35em;}
+    .doc-pos table{border-collapse:collapse;width:100%;margin:.6em 0 1em;font-size:.92em;}
+    .doc-pos th,.doc-pos td{border:1px solid #cbd5e1;padding:6px 8px;vertical-align:top;text-align:left;}
+    .doc-pos th{background:#eef2f7;}
+    .doc-pos td p,.doc-pos th p,.doc-pos li p{margin:0 0 .3em;text-align:left;}
+    .doc-pos img{display:block;max-width:100%;height:auto;margin:8px auto;}
+    .doc-pos hr{border:none;border-top:2px solid #cbd5e1;margin:1em 0;}
+    .doc-pos a{color:#1d4ed8;}
   </style>
 </head>
 <body>
@@ -258,6 +282,16 @@ function liqIdsGet(sede,operador){ try{ const c=JSON.parse(localStorage.getItem(
 function liqIdsAdd(sede,operador,ids){ try{ const prev=liqIdsGet(sede,operador); localStorage.setItem(LIQIDS_KEY+':'+sede+':'+operador, JSON.stringify({ts:Date.now(),ids:[...new Set([...prev,...(ids||[])])]})); }catch(e){} }
 
 const db = {
+  // ---- Documentos para el personal (2026-12-30): solo los publicados; el contenido se trae al abrir cada uno ----
+  async listDocsPos(){
+    if(DEMO_MODE) return [];
+    const {data,error}=await sb.from('documentos_pos').select('id,titulo,descripcion,tipo,actualizado_en').eq('publicado',true).order('orden').order('creado_en');
+    if(error) throw error; return data||[];
+  },
+  async getDocPos(id){
+    if(DEMO_MODE) return null;
+    const {data,error}=await sb.from('documentos_pos').select('id,titulo,html,actualizado_en').eq('id',id).eq('publicado',true).maybeSingle(); if(error) throw error; return data;
+  },
   async getConfig(){
     const data = await apiGet('getConfig');
     if(data && data.sedes) return data;
@@ -880,6 +914,8 @@ function App(){
     db.miMeta(nombre,d.getFullYear(),d.getMonth()+1).then(setMiMeta).catch(()=>setMiMeta(null)); };
   const [showTareas,setShowTareas]=useState(false);        // sheet "mis tareas"
   const [tareasPend,setTareasPend]=useState(0);            // # tareas pendientes de este operador
+  const [showDocs,setShowDocs]=useState(false);            // sheet "documentos" (reglamento, manuales…)
+  const [docsN,setDocsN]=useState(0);                      // # documentos publicados: la entrada del menú solo sale si hay alguno
   const [tareasVenc,setTareasVenc]=useState(0);            // # de esas que están vencidas
   const aplicarTareas=ts=>{ const h=new Date(); const hoyS=h.getFullYear()+'-'+String(h.getMonth()+1).padStart(2,'0')+'-'+String(h.getDate()).padStart(2,'0'); const p=ts.filter(t=>t.estado!=='hecha'); setTareasPend(p.length); setTareasVenc(p.filter(t=>t.fecha_limite&&t.fecha_limite<hoyS).length); };
   const refrescarTareas=()=>{ if(sede&&operador) db.misTareas(sede,operador).then(aplicarTareas).catch(()=>{}); };
@@ -893,6 +929,8 @@ function App(){
   const [showPedido,setShowPedido]=useState(false);        // sheet de pedido de productos (franquiciado)
   const [showDevol,setShowDevol]=useState(false);          // sheet de devolución por falla (franquiciado)
   const [menuOpen,setMenuOpen]=useState(false);            // menú lateral de acciones
+  // documentos publicados: se cuenta al entrar y cada vez que se abre el menú
+  useEffect(()=>{ let vivo=true; db.listDocsPos().then(d=>{ if(vivo) setDocsN((d||[]).length); }).catch(()=>{}); return ()=>{ vivo=false; }; },[menuOpen]);
   // chequeo de inventario obligatorio al iniciar turno
   const [chequeoHecho,setChequeoHecho]=useState(false);
   const cartListo=React.useRef(false);              // el carrito guardado ya se restauró en esta sesión (no pisarlo antes)
@@ -1330,6 +1368,7 @@ function App(){
             <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowTareas(true);}}>📋 Mis tareas{tareasPend>0?(" ("+tareasPend+")"):""}</button>
             <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowRecibos(true);}}>🧾 Mis recibos</button>
             <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowMaq(true);}}>🔧 Máquinas</button>
+            {docsN>0 && <button className="drawer-item" onClick={()=>{setMenuOpen(false);setShowDocs(true);}}>📚 Documentos</button>}
             <div style={{marginTop:"auto",paddingTop:10}}>
               {esCajero && (liqEnviada
                 ? <button className="drawer-item" style={{marginBottom:8,borderColor:"var(--green)",color:"var(--green)"}} onClick={()=>{setMenuOpen(false);setInvCierre(true);}}>📦 Inventario de cierre <span style={{marginLeft:"auto",fontSize:11,fontWeight:500}}>opcional</span></button>
@@ -1401,6 +1440,8 @@ function App(){
       )}
 
       {/* Sheet "mis últimos recibos" */}
+      {showDocs && <DocumentosSheet showToast={showToast} onClose={()=>setShowDocs(false)}/>}
+
       {showTareas && (
         <TareasSheet sede={sede} operador={operador} showToast={showToast} onClose={()=>{setShowTareas(false);refrescarTareas();}}/>
       )}
@@ -2437,6 +2478,83 @@ function MetaSheet({mm,operador,onClose}){
       </div>
     </div>
   );
+}
+
+// ================= Documentos para el personal (2026-12-30) =================
+// Reglamento interno, manuales y demás documentos que administración publica para leer en el POS (solo consulta).
+// El contenido se guarda como HTML en documentos_pos.html; SIEMPRE se limpia antes de mostrarlo (sin scripts, estilos ni atributos raros).
+const docLimpiar=html=>{ try{ const d=new DOMParser().parseFromString('<div id="r">'+String(html||'')+'</div>','text/html'); const r=d.getElementById('r'); if(!r) return '';
+    r.querySelectorAll('script,style,iframe,object,embed,link,meta,form,input,button,textarea,select,base,svg,video,audio').forEach(n=>n.remove());
+    r.querySelectorAll('*').forEach(n=>{ [...n.attributes].forEach(a=>{ const k=a.name.toLowerCase(), v=String(a.value||'').trim();
+        if(k==='src'){ if(!(n.tagName==='IMG' && /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(v))) n.removeAttribute(a.name); }
+        else if(k==='href'){ if(!/^(https?:|mailto:|tel:)/i.test(v)) n.removeAttribute(a.name); }
+        else if(k!=='colspan' && k!=='rowspan' && k!=='alt') n.removeAttribute(a.name); });
+      if(n.tagName==='A'){ n.setAttribute('target','_blank'); n.setAttribute('rel','noopener noreferrer'); } });
+    return r.innerHTML; }catch(e){ return ''; } };
+const docFecha=iso=>{ if(!iso) return ''; const d=new Date(iso); if(isNaN(d)) return ''; return String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear(); };
+// Lector a pantalla completa: hoja clara, tamaño de letra ajustable (se recuerda en el equipo) e índice con los títulos
+function DocLector({doc, onClose}){
+  const [zoom,setZoom]=useState(()=>{ try{ return Number(localStorage.getItem('panzer_doc_zoom'))||17; }catch(e){ return 17; } });
+  const [indice,setIndice]=useState([]);
+  const [verInd,setVerInd]=useState(false);
+  const ref=React.useRef(null);
+  const limpio=React.useMemo(()=>docLimpiar(doc.html),[doc.html]);
+  useEffect(()=>{ const r=ref.current; if(!r) return; setIndice([...r.querySelectorAll('h1,h2,h3')].map((h,i)=>({i,n:h.tagName==='H3'?2:1,t:(h.innerText||h.textContent||'').replace(/\s*\n\s*/g,' · ').trim()})).filter(x=>x.t)); },[limpio]);
+  const ir=i=>{ const h=ref.current && ref.current.querySelectorAll('h1,h2,h3')[i]; setVerInd(false); if(h) h.scrollIntoView({block:'start'}); };
+  const cz=d=>setZoom(z=>{ const n=Math.max(13,Math.min(29,z+d)); try{ localStorage.setItem('panzer_doc_zoom',String(n)); }catch(e){} return n; });
+  const soloN1=indice.some(x=>x.n===1) && indice.length>45;   // índice muy largo: solo los títulos principales
+  const lista=soloN1?indice.filter(x=>x.n===1):indice;
+  return (
+    <div className="doc-lector">
+      <div className="doc-lector-top">
+        <button className="doc-btn" onClick={onClose}>← Volver</button>
+        <div className="doc-lector-tit">{doc.titulo}</div>
+        {lista.length>2 && <button className="doc-btn" onClick={()=>setVerInd(v=>!v)}>☰ Índice</button>}
+        <button className="doc-btn" title="Letra más pequeña" onClick={()=>cz(-2)}>A−</button>
+        <button className="doc-btn" title="Letra más grande" onClick={()=>cz(2)}>A+</button>
+      </div>
+      {verInd && <div className="doc-indice">{lista.map(x=><button key={x.i} className={"doc-ind-item"+(x.n===2&&lista.some(y=>y.n===1)?" n2":"")} onClick={()=>ir(x.i)}>{x.t}</button>)}</div>}
+      <div className="doc-lector-body" onClick={()=>verInd&&setVerInd(false)}>
+        <div className="doc-pos" ref={ref} style={{fontSize:zoom+"px"}} dangerouslySetInnerHTML={{__html:limpio}}/>
+      </div>
+    </div>);
+}
+
+// POS → menú → 📚 Documentos: lista de lo publicado y lector
+function DocumentosSheet({showToast,onClose}){
+  const [docs,setDocs]=useState(null);
+  const [doc,setDoc]=useState(null);
+  const [abriendo,setAbriendo]=useState(null);
+  const [fallo,setFallo]=useState(false);
+  const load=()=>{ setFallo(false); setDocs(null); db.listDocsPos().then(setDocs).catch(()=>{ setDocs([]); setFallo(true); }); };
+  useEffect(()=>{ load(); },[]);
+  const abrir=async d=>{ if(abriendo) return; setAbriendo(d.id);
+    try{ const x=await db.getDocPos(d.id); if(!x||!x.html) showToast("Ese documento ya no está disponible","err"); else setDoc(x); }
+    catch(e){ showToast("No se pudo abrir el documento. Revisa la conexión.","err"); }
+    setAbriendo(null); };
+  if(doc) return <DocLector doc={doc} onClose={()=>setDoc(null)}/>;
+  return (
+    <div className="sheet-bg" onClick={onClose}>
+      <div className="sheet" onClick={e=>e.stopPropagation()}>
+        <div className="sheet-handle"/>
+        <div style={{fontWeight:800,fontSize:18,marginBottom:4}}>📚 Documentos</div>
+        <div style={{color:"var(--td)",fontSize:13,marginBottom:14}}>Reglamento, manuales y demás documentos de la empresa. Toca uno para leerlo aquí mismo.</div>
+        {docs===null && <div className="empty">Cargando…</div>}
+        {docs && fallo && <div className="empty">No se pudieron cargar los documentos.<div style={{marginTop:10}}><button className="header-x" onClick={load}>Reintentar</button></div></div>}
+        {docs && !fallo && docs.length===0 && <div className="empty">Todavía no hay documentos publicados.</div>}
+        {(docs||[]).map(d=>(
+          <div key={d.id} onClick={()=>abrir(d)} style={{display:"flex",alignItems:"center",gap:12,marginBottom:8,padding:"14px",borderRadius:12,border:"1px solid var(--bd)",background:"var(--sf2)",cursor:"pointer",opacity:abriendo&&abriendo!==d.id?.5:1}}>
+            <div style={{fontSize:24,flexShrink:0}}>📄</div>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontWeight:700,fontSize:15}}>{d.titulo}</div>
+              {d.descripcion && <div style={{color:"var(--td)",fontSize:13,marginTop:2}}>{d.descripcion}</div>}
+              <div style={{color:"var(--td)",fontSize:11,marginTop:3}}>Actualizado el {docFecha(d.actualizado_en)}</div>
+            </div>
+            <div style={{color:"var(--td)",fontWeight:800,flexShrink:0}}>{abriendo===d.id?"…":"›"}</div>
+          </div>))}
+        <button className="header-x" style={{width:"100%",marginTop:8,padding:12}} onClick={onClose}>Cerrar</button>
+      </div>
+    </div>);
 }
 
 function TareasSheet({sede,operador,showToast,onClose}){

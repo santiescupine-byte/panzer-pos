@@ -170,6 +170,30 @@
     .toast.err{background:var(--red);color:#fff;}
     .modal-actions{display:flex;gap:10px;margin-top:18px;}
     .modal-actions .btn{flex:1;}
+    /* Documentos para el personal (2026-12-30): lector a pantalla completa, con hoja clara para leer */
+    .doc-lector{position:fixed;inset:0;z-index:5000;background:#e9edf3;display:flex;flex-direction:column;}
+    .doc-lector-top{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#0f1520;color:#fff;flex-shrink:0;}
+    .doc-lector-tit{flex:1;min-width:0;font-weight:800;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .doc-btn{background:#1c2640;border:1px solid #2d3d5a;color:#fff;border-radius:10px;padding:9px 12px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap;font-family:inherit;}
+    .doc-indice{position:absolute;top:58px;right:8px;width:min(520px,calc(100% - 16px));max-height:72vh;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.35);z-index:2;padding:6px;}
+    .doc-ind-item{display:block;width:100%;text-align:left;background:none;border:none;border-bottom:1px solid #eef2f7;padding:11px 10px;font-size:14px;font-weight:700;color:#0f172a;cursor:pointer;font-family:inherit;}
+    .doc-ind-item.n2{font-weight:500;padding-left:24px;}
+    .doc-lector-body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 10px 48px;}
+    .doc-pos{max-width:820px;margin:0 auto;background:#fff;color:#1a1f2b;border-radius:10px;padding:26px 24px;line-height:1.6;box-shadow:0 1px 4px rgba(0,0,0,.12);font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-weight:400;overflow-wrap:break-word;}
+    .doc-pos p{margin:0 0 .8em;text-align:justify;}
+    .doc-pos h1,.doc-pos h2,.doc-pos h3{text-align:center;line-height:1.3;margin:1.5em 0 .6em;color:#0f172a;font-weight:800;}
+    .doc-pos h1{font-size:1.2em;}.doc-pos h2{font-size:1.3em;}.doc-pos h3{font-size:1.05em;}
+    .doc-pos h4{font-size:1em;margin:1.1em 0 .4em;color:#0f172a;font-weight:800;}
+    .doc-pos>*:first-child{margin-top:0;}
+    .doc-pos h2+h4,.doc-pos h2+h4+p,.doc-pos h2+p{text-align:center;margin-top:0;}
+    .doc-pos ul,.doc-pos ol{margin:0 0 .8em;padding-left:1.5em;}.doc-pos li{margin-bottom:.35em;}
+    .doc-pos table{border-collapse:collapse;width:100%;margin:.6em 0 1em;font-size:.92em;}
+    .doc-pos th,.doc-pos td{border:1px solid #cbd5e1;padding:6px 8px;vertical-align:top;text-align:left;}
+    .doc-pos th{background:#eef2f7;}
+    .doc-pos td p,.doc-pos th p,.doc-pos li p{margin:0 0 .3em;text-align:left;}
+    .doc-pos img{display:block;max-width:100%;height:auto;margin:8px auto;}
+    .doc-pos hr{border:none;border-top:2px solid #cbd5e1;margin:1em 0;}
+    .doc-pos a{color:#1d4ed8;}
   </style>
 </head>
 <body>
@@ -546,6 +570,25 @@ const db = {
   async deleteCategoria(id){
     if(DEMO_MODE){ DEMO.categorias=DEMO.categorias.filter(x=>x.id!==id); return; }
     const {error}=await sb.from('categorias').delete().eq('id',id); if(error) throw error;
+  },
+  // ---- Documentos para el personal en el POS (2026-12-30) ----
+  async listDocsPos(){
+    if(DEMO_MODE) return [];
+    const {data,error}=await sb.from('documentos_pos').select('id,titulo,descripcion,archivo,tipo,tamano,orden,publicado,publicado_en,creado_por,creado_en,actualizado_por,actualizado_en').order('orden').order('creado_en');
+    if(error) throw error; return data||[];
+  },
+  async getDocPos(id){
+    if(DEMO_MODE) return null;
+    const {data,error}=await sb.from('documentos_pos').select('id,titulo,descripcion,html,actualizado_en').eq('id',id).maybeSingle(); if(error) throw error; return data;
+  },
+  async saveDocPos(id, fila){
+    if(DEMO_MODE) throw new Error("No disponible en modo demo");
+    const q=id?sb.from('documentos_pos').update(fila).eq('id',id):sb.from('documentos_pos').insert(fila);
+    const {error}=await q; if(error) throw error;
+  },
+  async delDocPos(id){
+    if(DEMO_MODE) return;
+    const {error}=await sb.from('documentos_pos').delete().eq('id',id); if(error) throw error;
   },
   // ---- DESCUENTOS ----
   async listDescuentos(){
@@ -2058,7 +2101,7 @@ function App(){
           ? [["recaudo","💰","Recaudo"]]
           : auth.rol==='supervisor'
           ? [["arqueo","📋","Arqueo de inventario"],["mantenimiento","🔧","Mantenimiento"],["repuestos","🔩","Repuestos"],["compras","🧾","Compras"],["celdas","🚿","Lavado de celdas"],["devoluciones","↩️","Devoluciones"],["puntualidad","⏰","Puntualidad"],["tareas","✅","Tareas"],["recaudo","💰","Recaudo"]]
-          : [["informes","📊","Informes"],["inventario","📦","Inventario"],["pedidos","🛒","Pedidos"],["remisiones","📄","Remisiones"],["recaudo","💰","Recaudo"],["membresias","💳","Membresías"],["produccion","🏭","Producción"],["compras","🧾","Compras"],["mantenimiento","🔧","Mantenimiento"],["repuestos","🔩","Repuestos"],["tareas","✅","Tareas"],["metas","🎯","Metas y comisiones"],["celdas","🚿","Lavado de celdas"],["devoluciones","↩️","Devoluciones"],["puntualidad","⏰","Puntualidad"],["productos","🏷️","Productos"],["categorias","📁","Categorías"],["descuentos","％","Descuentos"],["sedes","🏬","Sedes"],["empleados","👥","Empleados"]];
+          : [["informes","📊","Informes"],["inventario","📦","Inventario"],["pedidos","🛒","Pedidos"],["remisiones","📄","Remisiones"],["recaudo","💰","Recaudo"],["membresias","💳","Membresías"],["produccion","🏭","Producción"],["compras","🧾","Compras"],["mantenimiento","🔧","Mantenimiento"],["repuestos","🔩","Repuestos"],["tareas","✅","Tareas"],["metas","🎯","Metas y comisiones"],["celdas","🚿","Lavado de celdas"],["devoluciones","↩️","Devoluciones"],["puntualidad","⏰","Puntualidad"],["productos","🏷️","Productos"],["categorias","📁","Categorías"],["descuentos","％","Descuentos"],["sedes","🏬","Sedes"],["empleados","👥","Empleados"],["documentos","📚","Documentos"]];
         const actual = NAV.find(n=>n[0]===tab) || NAV[0];
         return (
           <div className="layout">
@@ -2105,6 +2148,7 @@ function App(){
                 {tab==="descuentos" && <Descuentos showToast={showToast}/>}
                 {tab==="sedes"      && <Sedes showToast={showToast}/>}
                 {tab==="empleados"  && <Empleados showToast={showToast} quien={auth.nombre} esAdmin={auth.rol==='admin'}/>}
+                {tab==="documentos" && auth.rol==='admin' && <DocumentosPos showToast={showToast} quien={auth.nombre}/>}
               </div>
             </div>
           </div>
@@ -3018,6 +3062,173 @@ function nomDias30(a,b,desde,hasta){ const x=a>desde?a:desde, y=b<hasta?b:hasta;
   const dx=Number(x.slice(8)); let dy=Number(y.slice(8)); const ult=new Date(Number(y.slice(0,4)),Number(y.slice(5,7)),0).getDate();
   if(dy===ult && Number(hasta.slice(8))===ult) dy=30; if(dx>30) return 0; return Math.max(0,Math.min(dy,30)-dx+1); }
 const nomFechaCorta=iso=>{ const [y,m,d]=String(iso).split('-').map(Number); return d+" "+MES_NOM[m-1].slice(0,3).toLowerCase(); };
+
+// ================= Documentos para el personal (2026-12-30) =================
+// Reglamento interno, manuales y demás documentos que administración publica para leer en el POS (solo consulta).
+// El contenido se guarda como HTML en documentos_pos.html; SIEMPRE se limpia antes de mostrarlo (sin scripts, estilos ni atributos raros).
+const docLimpiar=html=>{ try{ const d=new DOMParser().parseFromString('<div id="r">'+String(html||'')+'</div>','text/html'); const r=d.getElementById('r'); if(!r) return '';
+    r.querySelectorAll('script,style,iframe,object,embed,link,meta,form,input,button,textarea,select,base,svg,video,audio').forEach(n=>n.remove());
+    r.querySelectorAll('*').forEach(n=>{ [...n.attributes].forEach(a=>{ const k=a.name.toLowerCase(), v=String(a.value||'').trim();
+        if(k==='src'){ if(!(n.tagName==='IMG' && /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(v))) n.removeAttribute(a.name); }
+        else if(k==='href'){ if(!/^(https?:|mailto:|tel:)/i.test(v)) n.removeAttribute(a.name); }
+        else if(k!=='colspan' && k!=='rowspan' && k!=='alt') n.removeAttribute(a.name); });
+      if(n.tagName==='A'){ n.setAttribute('target','_blank'); n.setAttribute('rel','noopener noreferrer'); } });
+    return r.innerHTML; }catch(e){ return ''; } };
+const docFecha=iso=>{ if(!iso) return ''; const d=new Date(iso); if(isNaN(d)) return ''; return String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear(); };
+// Lector a pantalla completa: hoja clara, tamaño de letra ajustable (se recuerda en el equipo) e índice con los títulos
+function DocLector({doc, onClose}){
+  const [zoom,setZoom]=useState(()=>{ try{ return Number(localStorage.getItem('panzer_doc_zoom'))||17; }catch(e){ return 17; } });
+  const [indice,setIndice]=useState([]);
+  const [verInd,setVerInd]=useState(false);
+  const ref=React.useRef(null);
+  const limpio=React.useMemo(()=>docLimpiar(doc.html),[doc.html]);
+  useEffect(()=>{ const r=ref.current; if(!r) return; setIndice([...r.querySelectorAll('h1,h2,h3')].map((h,i)=>({i,n:h.tagName==='H3'?2:1,t:(h.innerText||h.textContent||'').replace(/\s*\n\s*/g,' · ').trim()})).filter(x=>x.t)); },[limpio]);
+  const ir=i=>{ const h=ref.current && ref.current.querySelectorAll('h1,h2,h3')[i]; setVerInd(false); if(h) h.scrollIntoView({block:'start'}); };
+  const cz=d=>setZoom(z=>{ const n=Math.max(13,Math.min(29,z+d)); try{ localStorage.setItem('panzer_doc_zoom',String(n)); }catch(e){} return n; });
+  const soloN1=indice.some(x=>x.n===1) && indice.length>45;   // índice muy largo: solo los títulos principales
+  const lista=soloN1?indice.filter(x=>x.n===1):indice;
+  return (
+    <div className="doc-lector">
+      <div className="doc-lector-top">
+        <button className="doc-btn" onClick={onClose}>← Volver</button>
+        <div className="doc-lector-tit">{doc.titulo}</div>
+        {lista.length>2 && <button className="doc-btn" onClick={()=>setVerInd(v=>!v)}>☰ Índice</button>}
+        <button className="doc-btn" title="Letra más pequeña" onClick={()=>cz(-2)}>A−</button>
+        <button className="doc-btn" title="Letra más grande" onClick={()=>cz(2)}>A+</button>
+      </div>
+      {verInd && <div className="doc-indice">{lista.map(x=><button key={x.i} className={"doc-ind-item"+(x.n===2&&lista.some(y=>y.n===1)?" n2":"")} onClick={()=>ir(x.i)}>{x.t}</button>)}</div>}
+      <div className="doc-lector-body" onClick={()=>verInd&&setVerInd(false)}>
+        <div className="doc-pos" ref={ref} style={{fontSize:zoom+"px"}} dangerouslySetInnerHTML={{__html:limpio}}/>
+      </div>
+    </div>);
+}
+
+// ---- Admin: subir, ordenar y publicar los documentos ----
+const DOC_LIBS={ mammoth:"https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.11.0/mammoth.browser.min.js", pdf:"https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js", pdfWorker:"https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js" };
+const docLibs={};   // los convertidores se cargan solo cuando alguien sube un archivo
+const docCargarLib=src=>docLibs[src]||(docLibs[src]=new Promise((ok,no)=>{ const s=document.createElement('script'); s.src=src; s.onload=()=>ok(); s.onerror=()=>{ s.remove(); delete docLibs[src]; no(new Error("No se pudo cargar el convertidor. Revisa la conexión y vuelve a intentar.")); }; document.head.appendChild(s); }));
+// Word → HTML deja los títulos como párrafos en negrilla: aquí se vuelven títulos de verdad (para centrarlos y armar el índice)
+const docNormalizar=html=>{ const d=new DOMParser().parseFromString('<div id="r">'+docLimpiar(html)+'</div>','text/html'); const r=d.getElementById('r'); const hechos=new Set();
+  [...r.querySelectorAll('p')].forEach(p=>{ const tx=p.textContent.replace(/\s+/g,' ').trim();
+    if(!tx && !p.querySelector('img')){ p.remove(); return; }
+    if(/^[━─═]{6,}$/.test(tx.replace(/\s/g,''))){ p.replaceWith(d.createElement('hr')); return; }
+    if(p.closest('table,li')) return;
+    const hijos=[...p.childNodes].filter(n=>!(n.nodeType===3 && !n.textContent.trim()));
+    if(hijos.length===1 && hijos[0].nodeType===1 && hijos[0].tagName==='STRONG' && tx.length<=110){
+      const may=tx===tx.toUpperCase() && /[A-ZÁÉÍÓÚÑ]/.test(tx);
+      const h=d.createElement(may?'h3':'h4'); h.innerHTML=hijos[0].innerHTML; p.replaceWith(h); if(may) hechos.add(h); } });
+  // dos títulos seguidos ("CAPÍTULO I" + "DISPOSICIONES GENERALES") son uno solo
+  [...r.querySelectorAll('h3')].forEach(h=>{ const ant=h.previousElementSibling; if(hechos.has(h) && ant && hechos.has(ant) && ant.parentNode){ ant.appendChild(d.createElement('br')); while(h.firstChild) ant.appendChild(h.firstChild); h.remove(); hechos.delete(h); } });
+  const pri=r.firstElementChild; if(pri && hechos.has(pri) && !r.querySelector('h1,h2')){ const t=d.createElement('h2'); t.innerHTML=pri.innerHTML; pri.replaceWith(t); }
+  return r.innerHTML; };
+async function docConvertir(file){
+  const nombre=file.name||'', ext=(nombre.split('.').pop()||'').toLowerCase(), buf=await file.arrayBuffer();
+  if(ext==='docx'){ await docCargarLib(DOC_LIBS.mammoth);
+    const r=await window.mammoth.convertToHtml({arrayBuffer:buf}); const html=docNormalizar(r.value);
+    if(!html.replace(/<[^>]+>/g,'').trim() && html.indexOf('<img')<0) throw new Error("El documento salió vacío: revisa el archivo");
+    if(html.length>6000000) throw new Error("El documento pesa demasiado (seguramente por las imágenes). Baja el tamaño de las imágenes y vuelve a subirlo.");
+    return {html,tipo:'word'}; }
+  if(ext==='pdf'){ await docCargarLib(DOC_LIBS.pdf); const L=window.pdfjsLib; L.GlobalWorkerOptions.workerSrc=DOC_LIBS.pdfWorker;
+    const pdf=await L.getDocument({data:buf}).promise;
+    if(pdf.numPages>40) throw new Error("El PDF tiene "+pdf.numPages+" páginas y el máximo es 40. Si viene de un Word, sube el .docx: queda más liviano y se lee mejor.");
+    let html='';
+    for(let i=1;i<=pdf.numPages;i++){ const pg=await pdf.getPage(i); const v0=pg.getViewport({scale:1}); const vp=pg.getViewport({scale:1100/v0.width});
+      const c=document.createElement('canvas'); c.width=Math.round(vp.width); c.height=Math.round(vp.height); const ctx=c.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,c.width,c.height);
+      await pg.render({canvasContext:ctx,viewport:vp}).promise; html+='<img alt="Página '+i+'" src="'+c.toDataURL('image/jpeg',0.6)+'">'; }
+    if(html.length>6000000) throw new Error("El PDF pesa demasiado para leerlo en la tablet. Si viene de un Word, sube el .docx.");
+    return {html,tipo:'pdf'}; }
+  throw new Error(ext==='doc'?"Ese es un Word antiguo (.doc): ábrelo y guárdalo como .docx":"Sube un Word (.docx) o un PDF");
+}
+function DocumentosPos({showToast, quien}){
+  const [items,setItems]=useState(null);
+  const [ed,setEd]=useState(null);     // documento en edición: {id, titulo, descripcion, html, archivo, tipo, tamano, cambio}
+  const [busy,setBusy]=useState(false);
+  const [ver,setVer]=useState(null);   // vista previa: {titulo, html}
+  const load=async()=>{ try{ setItems(await db.listDocsPos()); }catch(e){ setItems([]); showToast(""+(e.message||e),"err"); } };
+  useEffect(()=>{ load(); },[]);
+  const peso=n=>{ const k=(Number(n)||0)/1024; return k>=1024?((k/1024).toFixed(1).replace('.',',')+" MB"):(Math.max(1,Math.round(k))+" KB"); };
+  const elegir=async file=>{ if(!file) return; setBusy(true);
+    try{ const r=await docConvertir(file); const base=(file.name||'').replace(/\.[^.]+$/,'').replace(/^\s*\d+\s*[.\-)]\s*/,'').trim();
+      setEd(p=>({...(p||{}), titulo:(p&&p.titulo&&p.titulo.trim())?p.titulo:base, html:r.html, archivo:file.name, tipo:r.tipo, tamano:r.html.length, cambio:true})); }
+    catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); } };
+  const guardar=async()=>{ const t=(ed.titulo||'').trim();
+    if(!t){ showToast("Escribe el título","err"); return; }
+    if(!ed.id && !ed.html){ showToast("Elige el archivo (Word o PDF)","err"); return; }
+    const fila={titulo:t, descripcion:(ed.descripcion||'').trim()||null};
+    if(ed.cambio) Object.assign(fila,{html:ed.html, archivo:ed.archivo, tipo:ed.tipo, tamano:ed.tamano, actualizado_en:new Date().toISOString(), actualizado_por:quien||null});
+    if(!ed.id){ fila.creado_por=quien||null; fila.orden=(items||[]).reduce((a,x)=>Math.max(a,Number(x.orden)||0),0)+1; }
+    setBusy(true);
+    try{ await db.saveDocPos(ed.id||null,fila); setEd(null); await load(); showToast(ed.id?"Documento guardado ✓":"Documento guardado como borrador: publícalo cuando esté listo ✓","ok"); }
+    catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); } };
+  const publicar=async(d,si)=>{ if(!confirm(si?("¿Publicar «"+d.titulo+"»? Lo podrán leer todos los que entren al POS, en el menú → Documentos."):("¿Retirar «"+d.titulo+"» del POS? Deja de verse; el documento no se borra."))) return;
+    setBusy(true); try{ await db.saveDocPos(d.id,{publicado:si, publicado_en:si?new Date().toISOString():null}); await load(); showToast(si?"Publicado en el POS ✓":"Retirado del POS","ok"); }catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); } };
+  const mover=async(i,dir)=>{ const a=items[i], b=items[i+dir]; if(!a||!b) return; setBusy(true);
+    try{ const orden=items.map(x=>x.id); orden[i]=b.id; orden[i+dir]=a.id; for(let k=0;k<orden.length;k++){ const x=items.find(y=>y.id===orden[k]); if((Number(x.orden)||0)!==k+1) await db.saveDocPos(x.id,{orden:k+1}); } await load(); }
+    catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); } };
+  const borrar=async d=>{ if(!confirm("¿Borrar «"+d.titulo+"» del todo? No se puede deshacer."+(d.publicado?" Hoy está publicado: desaparece del POS.":""))) return;
+    setBusy(true); try{ await db.delDocPos(d.id); await load(); showToast("Documento borrado","ok"); }catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); } };
+  const abrir=async d=>{ setBusy(true); try{ const x=await db.getDocPos(d.id); if(!x) throw new Error("No se encontró el documento"); setVer({titulo:x.titulo, html:x.html}); }catch(e){ showToast(""+(e.message||e),"err"); } finally{ setBusy(false); } };
+  const verEd=async()=>{ if(ed.html){ setVer({titulo:ed.titulo||"Vista previa", html:ed.html}); return; } if(ed.id) await abrir(ed); };
+  const pub=(items||[]).filter(x=>x.publicado).length;
+  return (
+    <div>
+      <div className="toolbar">
+        <div className="sec-title" style={{marginRight:"auto"}}>📚 Documentos para el personal <span className="muted">({(items||[]).length})</span></div>
+        <button className="btn btn-amber" disabled={busy} onClick={()=>setEd({titulo:"",descripcion:""})}>+ Subir documento</button>
+      </div>
+      <div className="card" style={{marginBottom:12,fontSize:13}}>Lo que publiques aquí aparece en el <b>POS → menú → 📚 Documentos</b>, para que el personal lo consulte en la tablet: reglamento interno, manuales, plan de comisiones… Sube el <b>Word (.docx)</b> o un <b>PDF</b>; queda como borrador hasta que lo publiques. <span className="muted">Es solo de consulta: no queda registro de quién lo leyó. No subas documentos con datos de una persona (contratos, otrosí, liquidaciones).</span>
+        {items && items.length>0 && <div style={{marginTop:6}}>Hoy hay <b>{pub}</b> publicado{pub===1?"":"s"} y <b>{items.length-pub}</b> en borrador.</div>}</div>
+      <div className="card" style={{padding:0,overflowX:"auto"}}>
+        <table className="tbl" style={{fontSize:13}}>
+          <thead><tr><th style={{width:70}}>Orden</th><th>Documento</th><th>Estado</th><th>Contenido</th><th></th></tr></thead>
+          <tbody>
+            {items===null && <tr><td colSpan={5} className="muted" style={{textAlign:"center",padding:18}}>Cargando…</td></tr>}
+            {items && items.length===0 && <tr><td colSpan={5} className="muted" style={{textAlign:"center",padding:18}}>Todavía no hay documentos. Toca «+ Subir documento».</td></tr>}
+            {(items||[]).map((d,i)=>(
+              <tr key={d.id}>
+                <td style={{whiteSpace:"nowrap"}}><button className="btn btn-ghost btn-sm" style={{padding:"2px 7px"}} disabled={busy||i===0} title="Subir en la lista del POS" onClick={()=>mover(i,-1)}>↑</button> <button className="btn btn-ghost btn-sm" style={{padding:"2px 7px"}} disabled={busy||i===items.length-1} title="Bajar en la lista del POS" onClick={()=>mover(i,1)}>↓</button></td>
+                <td style={{minWidth:220}}><b>{d.titulo}</b>{d.descripcion && <div className="muted" style={{fontSize:12}}>{d.descripcion}</div>}</td>
+                <td style={{whiteSpace:"nowrap"}}>{d.publicado?<span style={{color:"var(--green)",fontWeight:700}}>✅ Publicado<div className="muted" style={{fontSize:11,fontWeight:400}}>desde el {docFecha(d.publicado_en)}</div></span>:<span className="muted">📝 Borrador<div style={{fontSize:11}}>no se ve en el POS</div></span>}</td>
+                <td className="muted" style={{fontSize:12}}>{d.archivo||"—"}<div>{d.tipo==='pdf'?"PDF":"Word"} · {peso(d.tamano)} · actualizado el {docFecha(d.actualizado_en)}{d.actualizado_por?(" por "+d.actualizado_por):""}</div></td>
+                <td style={{whiteSpace:"nowrap",textAlign:"right"}}>
+                  <button className="btn btn-ghost btn-sm" disabled={busy} title="Verlo como lo ve el cajero" onClick={()=>abrir(d)}>👁 Ver</button>{" "}
+                  <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>setEd({id:d.id,titulo:d.titulo,descripcion:d.descripcion||"",archivo:d.archivo,tipo:d.tipo,tamano:d.tamano})}>Editar</button>{" "}
+                  {d.publicado
+                    ? <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>publicar(d,false)}>Retirar</button>
+                    : <button className="btn btn-amber btn-sm" disabled={busy} onClick={()=>publicar(d,true)}>Publicar</button>}{" "}
+                  <button className="btn btn-ghost btn-sm" style={{color:"var(--red)"}} disabled={busy} onClick={()=>borrar(d)}>Borrar</button>
+                </td>
+              </tr>))}
+          </tbody>
+        </table>
+      </div>
+      <div className="muted" style={{fontSize:12,marginTop:10}}>Para cambiar un documento ya publicado: «Editar» → elige el archivo nuevo → Guardar. El cajero ve de una vez la versión nueva, con la fecha de actualización. Las flechas cambian el orden en que salen en el POS.</div>
+
+      {ed && (
+        <div className="modal-bg" onClick={()=>!busy&&setEd(null)}>
+          <div className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:520}}>
+            <div className="modal-t">{ed.id?"Editar documento":"Subir documento"}</div>
+            <label className="label">Archivo (Word .docx o PDF)</label>
+            <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",marginBottom:10}}>
+              <label className={"btn btn-sm "+(ed.html||ed.id?"btn-ghost":"btn-amber")} style={{cursor:busy?"wait":"pointer",opacity:busy?.6:1}}>{busy?"Convirtiendo…":(ed.html||ed.id?"Cambiar el archivo":"Elegir archivo")}
+                <input type="file" accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style={{display:"none"}} disabled={busy} onChange={e=>{ const f=e.target.files&&e.target.files[0]; e.target.value=""; elegir(f); }}/></label>
+              {(ed.archivo) && <span className="muted" style={{fontSize:12}}>{ed.archivo} · {peso(ed.tamano)}{ed.cambio?" · contenido nuevo, sin guardar":""}</span>}
+              {(ed.html||ed.id) && <button className="btn btn-ghost btn-sm" disabled={busy} onClick={verEd}>👁 Ver cómo queda</button>}
+            </div>
+            <label className="label">Título (como lo ve el cajero)</label>
+            <input className="input" value={ed.titulo} placeholder="Ej: Reglamento interno de trabajo" onChange={e=>setEd(p=>({...p,titulo:e.target.value}))}/>
+            <label className="label">Descripción corta (opcional)</label>
+            <input className="input" value={ed.descripcion||""} placeholder="Ej: Normas de la empresa, horarios, faltas y sanciones" onChange={e=>setEd(p=>({...p,descripcion:e.target.value}))}/>
+            <div className="muted" style={{fontSize:12,marginBottom:8}}>{ed.id?"Si cambias el archivo, la versión nueva reemplaza la anterior al guardar (si está publicado, se ve de inmediato en el POS).":"Queda como borrador: revísalo con «Ver» y publícalo cuando esté listo."}</div>
+            <div className="modal-actions">
+              <button className="btn btn-ghost" disabled={busy} onClick={()=>setEd(null)}>Cancelar</button>
+              <button className="btn btn-amber" disabled={busy} onClick={guardar}>{busy?"Espera…":"Guardar"}</button>
+            </div>
+          </div>
+        </div>)}
+      {ver && <DocLector doc={ver} onClose={()=>setVer(null)}/>}
+    </div>);
+}
 
 // ================= Descuentos centralizados (2026-12-10) =================
 // Una sola cuenta por empleado: préstamos y anticipos, descuadres de liquidación (Recaudo), faltantes de inventario y otros.

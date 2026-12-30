@@ -3259,6 +3259,8 @@ function DescuentosCentral({token, quien, showToast, sedes}){
   const [cuotas,setCuotas]=useState({});         // {id: cuota digitada}
   const [favErr,setFavErr]=useState(null);       // no se pudo poner al día el saldo a favor
   const [qMarca,setQMarca]=useState(()=>quincenaDe(fLocalDia(new Date())));
+  const [fMes,setFMes]=useState("");             // filtro: mes en que se cargó el descuento ('' = todos, 'YYYY-MM')
+  const [fQ,setFQ]=useState("");                 // filtro: quincena de ese mes ('' = todo el mes, '1' o '2')
   const sesion=r=>{ if(r&&r.codigo==='SESION'){ setVencida(true); return true; } return false; };
   const cargar=async(conservar)=>{ if(conservar!==true) setData(null); setErr(null);
     try{ // saldo a favor de los cajeros (sobrantes de efectivo del Recaudo): se pone al día y se reparte antes de leer la cuenta
@@ -3309,11 +3311,27 @@ function DescuentosCentral({token, quien, showToast, sedes}){
     o.cuentas.push(c); o.fav.usado+=descFavorDe(c); if(descVivo(c)){ const s=descSaldo(c); o.saldo[descTipo(c)]+=s; o.total+=s; o.n++; o.prox+=descCuotaProx(c,rq.hasta); if(!autVig(c)) o.sinAut+=s; } });
   Object.values(por).forEach(o=>{ o.fav.disp=Math.max(0,o.fav.total-o.fav.usado); });
   const personas=Object.values(por).sort((a,b)=>b.total-a.total||a.nombre.localeCompare(b.nombre));
-  const favT=personas.reduce((a,p)=>({usado:a.usado+p.fav.usado,disp:a.disp+p.fav.disp}),{usado:0,disp:0});
+  // Filtro por mes y quincena (2026-12-30): solo lo que se CARGÓ en ese periodo, por la fecha del descuento (la del turno o la del recaudo)
+  const mesesF=[...new Set([String(hoy).slice(0,7),...(data.cuentas||[]).map(c=>String(c.fecha||'').slice(0,7)).filter(x=>/^\d{4}-\d{2}$/.test(x))])].sort().reverse();
+  const rf=!fMes?null:(fQ?descQRango(fMes+'-'+fQ):{desde:fMes+'-01',hasta:descQRango(fMes+'-2').hasta});
+  const mesTxt=m=>MES_NOM[Number(String(m).slice(5,7))-1]+" "+String(m).slice(0,4);
+  const fTxt=!rf?"":((fQ?((fQ==='1'?"1ª":"2ª")+" quincena de "):"")+mesTxt(fMes).toLowerCase()+" (del "+Number(rf.desde.slice(8,10))+" al "+Number(rf.hasta.slice(8,10))+")");
+  const fTxtEn=fQ?("la "+fTxt):fTxt;   // "cargado en la 1ª quincena de…" / "cargado en diciembre…"
+  const enF=c=>{ if(!rf) return true; const f=String(c.fecha||'').slice(0,10); return f>=rf.desde && f<=rf.hasta; };
+  // lo de cada persona dentro del filtro (sin filtro es lo mismo que su cuenta completa): cargado = descontado + restado con saldo a favor + pendiente
+  const vista={}; personas.forEach(p=>{ const v={saldo:{prestamo:0,descuadre:0,faltante:0,otro:0},total:0,prox:0,sinAut:0,favU:0,carg:0,desc:0,n:0};
+    p.cuentas.forEach(c=>{ if(!enF(c)) return; v.favU+=descFavorDe(c);
+      if(c.activo!==false){ v.carg+=Number(c.monto)||0; v.desc+=descAbReal(c); v.n++; }
+      if(descVivo(c)){ const s=descSaldo(c); v.saldo[descTipo(c)]+=s; v.total+=s; v.prox+=descCuotaProx(c,rq.hasta); if(!autVig(c)) v.sinAut+=s; } });
+    vista[p.k]=v; });
+  const favT=personas.reduce((a,p)=>({usado:a.usado+vista[p.k].favU,disp:a.disp+p.fav.disp}),{usado:0,disp:0});
   const qn=q.trim().toLowerCase();
-  const visibles=personas.filter(p=>(todos||p.total>0||p.fav.disp>0) && (!qn||p.nombre.toLowerCase().includes(qn)));
-  const T=k=>personas.reduce((a,p)=>a+(k==='total'?p.total:k==='prox'?p.prox:k==='sinAut'?p.sinAut:p.saldo[k]),0);
-  const conSaldo=personas.filter(p=>p.total>0).length;
+  const visibles=personas.filter(p=>{ const v=vista[p.k]; return (rf?(todos?v.n>0:v.total>0):(todos||p.total>0||p.fav.disp>0)) && (!qn||p.nombre.toLowerCase().includes(qn)); });
+  if(rf) visibles.sort((a,b)=>vista[b.k].total-vista[a.k].total||vista[b.k].carg-vista[a.k].carg||a.nombre.localeCompare(b.nombre));
+  const T=k=>personas.reduce((a,p)=>{ const v=vista[p.k]; return a+(k==='total'?v.total:k==='prox'?v.prox:k==='sinAut'?v.sinAut:k==='carg'?v.carg:k==='desc'?v.desc:k==='n'?v.n:v.saldo[k]); },0);
+  const conSaldo=personas.filter(p=>vista[p.k].total>0).length;
+  const conCargo=personas.filter(p=>vista[p.k].n>0).length;
+  const elegirQ=x=>{ if(x && !fMes) setFMes(String(hoy).slice(0,7)); setFQ(x); };
   const quincenas=(()=>{ const out=[]; let d=new Date(hoy+'T12:00:00'); for(let i=0;i<8;i++){ const qq=quincenaDe(isoDia(d)); if(!out.includes(qq)) out.push(qq); d.setDate(d.getDate()-15); } return out; })();
   const P=emp?por[emp]:null;
   // informe enviado al POS: el último de cada persona, de esta quincena o de la anterior (los retirados no cuentan)
@@ -3416,11 +3434,11 @@ function DescuentosCentral({token, quien, showToast, sedes}){
         <b style={{color:"var(--amber)"}}>💸 Todo lo que se le descuenta a cada empleado, en un solo lugar.</b> <span className="muted">Descuadres de liquidación (los asigna el tesorero en el paso Reparto de cada ciclo), faltantes de inventario definitivos (se cargan solos desde el {descFecha(DESC_FALT_DESDE)}), préstamos, anticipos y otros descuentos. Cada uno tiene su saldo y su cuota por quincena. El saldo a favor del cajero (lo que le sobra de efectivo en un ciclo de recaudo) se resta solo de sus faltantes de inventario y descuadres. Cuando la nómina ya se pagó, marca "Ya se descontó"; si la quincena se cierra en Nómina → Liquidación, las cuotas quedan descontadas solas.</span>
       </div>
       <div className="kpis">
-        <div className="kpi"><div className="muted" style={{fontSize:12}}>Pendiente por descontar</div><div style={{fontSize:22,fontWeight:800,color:"var(--red)"}}>{fmt(T('total'))}</div><div className="muted" style={{fontSize:12}}>{conSaldo} persona{conSaldo===1?"":"s"}</div></div>
+        <div className="kpi"><div className="muted" style={{fontSize:12}}>Pendiente por descontar</div><div style={{fontSize:22,fontWeight:800,color:"var(--red)"}}>{fmt(T('total'))}</div><div className="muted" style={{fontSize:12}}>{conSaldo} persona{conSaldo===1?"":"s"}{rf?" · solo lo del filtro":""}</div></div>
         <div className="kpi"><div className="muted" style={{fontSize:12}}>Se descuenta en esta quincena</div><div style={{fontSize:22,fontWeight:800}}>{fmt(T('prox'))}</div><div className="muted" style={{fontSize:12}}>{descQTxt(rq.desde,rq.hasta)}</div></div>
         <div className="kpi"><div className="muted" style={{fontSize:12}}>Por tipo</div><div style={{fontSize:13,lineHeight:1.5,marginTop:2}}>{DESC_ORDEN.map(t=><div key={t} style={{display:"flex",justifyContent:"space-between",gap:10}}><span className="muted">{DESC_TIPO[t].c}</span><b>{fmt(T(t))}</b></div>)}</div></div>
         <div className="kpi"><div className="muted" style={{fontSize:12}}>Sin autorización firmada</div><div style={{fontSize:22,fontWeight:800,color:T('sinAut')>0?"var(--amber)":"var(--green)"}}>{fmt(T('sinAut'))}</div><div className="muted" style={{fontSize:12}}>hay que tenerla para descontar</div></div>
-        <div className="kpi"><div className="muted" style={{fontSize:12}}>Saldo a favor ya restado</div><div style={{fontSize:22,fontWeight:800,color:"var(--green)"}}>{fmt(favT.usado)}</div><div className="muted" style={{fontSize:12}}>sobrantes de efectivo{favT.disp>0?(" · "+fmt(favT.disp)+" sin usar"):""}</div></div>
+        <div className="kpi"><div className="muted" style={{fontSize:12}}>Saldo a favor ya restado</div><div style={{fontSize:22,fontWeight:800,color:"var(--green)"}}>{fmt(favT.usado)}</div><div className="muted" style={{fontSize:12}}>sobrantes de efectivo{!rf&&favT.disp>0?(" · "+fmt(favT.disp)+" sin usar"):""}</div></div>
       </div>
       {favErr && <div className="card" style={{marginBottom:12,fontSize:13,color:"var(--red)"}}>⚠ No se pudo poner al día el saldo a favor de los cajeros ({favErr}). Los valores pueden no tener restado lo último: toca Actualizar.</div>}
       <div className="card" style={{marginBottom:12,fontSize:13,display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
@@ -3441,43 +3459,60 @@ function DescuentosCentral({token, quien, showToast, sedes}){
         <label style={{display:"flex",gap:6,alignItems:"center",fontSize:13,cursor:"pointer"}}><input type="checkbox" checked={todos} onChange={e=>setTodos(e.target.checked)}/> Ver también a quienes están al día</label>
         <button className="btn btn-ghost btn-sm" style={{marginLeft:"auto"}} disabled={busy||(falt&&falt.estado==='calculando')} onClick={()=>todo(true)}>↻ Actualizar</button>
       </div>
+      <div className="toolbar" style={{gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <span style={{fontSize:13,fontWeight:700}}>📅 Cargado en</span>
+        <select className="select" style={{margin:0,maxWidth:200}} value={fMes} onChange={e=>{ setFMes(e.target.value); if(!e.target.value) setFQ(""); }}><option value="">Todos los meses</option>{mesesF.map(m=><option key={m} value={m}>{mesTxt(m)}</option>)}</select>
+        {[["","Todo el mes"],["1","1ª quincena (1 al 15)"],["2","2ª quincena (16 a fin de mes)"]].map(x=>(
+          <button key={x[0]} className={"btn btn-sm "+((fMes&&fQ===x[0])?"btn-amber":"btn-ghost")} disabled={!fMes&&!x[0]} onClick={()=>elegirQ(x[0])}>{x[1]}</button>))}
+        {rf && <button className="btn btn-ghost btn-sm" onClick={()=>{ setFMes(""); setFQ(""); }}>✕ Quitar filtro</button>}
+      </div>
+      {rf && <div className="card" style={{marginBottom:12,fontSize:13,border:"1px solid rgba(37,99,235,.3)"}}>
+        📅 <b>{fTxt.charAt(0).toUpperCase()+fTxt.slice(1)}:</b> {T('n')>0
+          ? <span>se cargaron <b>{fmt(T('carg'))}</b> en {T('n')} descuento{T('n')===1?"":"s"} a {conCargo} persona{conCargo===1?"":"s"} · ya descontado <b>{fmt(T('desc'))}</b> · restado con saldo a favor <b style={{color:"var(--green)"}}>{fmt(favT.usado)}</b> · pendiente <b style={{color:"var(--red)"}}>{fmt(T('total'))}</b>.</span>
+          : <span>no se cargó ningún descuento.</span>}
+        <div className="muted" style={{fontSize:12,marginTop:4}}>Cuenta la fecha de cada descuento: la del turno en los faltantes de inventario, la del recaudo en los descuadres y la que se escribió en préstamos y otros. Los anulados no cuentan. La tabla, los totales de arriba y el detalle de cada persona muestran solo eso.</div>
+      </div>}
       <div className="card" style={{padding:0,overflowX:"auto"}}>
         <table className="tbl" style={{fontSize:13}}>
-          <thead><tr><th>Empleado</th>{DESC_ORDEN.map(t=><th key={t} className="num">{DESC_TIPO[t].c}</th>)}<th className="num" title="Sobrantes de efectivo del Recaudo que ya se restaron de sus faltantes y descuadres">Saldo a favor</th><th className="num">Total pendiente</th><th className="num">Esta quincena</th><th>Informe en el POS</th><th></th></tr></thead>
+          <thead><tr><th>Empleado</th>{rf && <th className="num" title="Todo lo que se le cargó en ese periodo, ya esté descontado o no">Cargado</th>}{DESC_ORDEN.map(t=><th key={t} className="num">{DESC_TIPO[t].c}</th>)}<th className="num" title="Sobrantes de efectivo del Recaudo que ya se restaron de sus faltantes y descuadres">Saldo a favor</th><th className="num">Total pendiente</th><th className="num">Esta quincena</th><th>Informe en el POS</th><th></th></tr></thead>
           <tbody>
-            {visibles.length===0 && <tr><td colSpan={10} className="muted" style={{textAlign:"center",padding:18}}>{personas.length?"Nadie con descuentos pendientes en este filtro.":"Todavía no hay descuentos registrados."}</td></tr>}
-            {visibles.map(p=>(
+            {visibles.length===0 && <tr><td colSpan={11} className="muted" style={{textAlign:"center",padding:18}}>{!personas.length?"Todavía no hay descuentos registrados.":(rf&&!todos&&conCargo>0&&!qn)?"Nadie tiene pendientes de ese periodo: ya se descontó todo. Marca «Ver también a quienes están al día» para verlos.":"Nadie con descuentos pendientes en este filtro."}</td></tr>}
+            {visibles.map(p=>{ const v=vista[p.k]; return (
               <tr key={p.k}>
                 <td style={{minWidth:200}}><button className="btn btn-ghost btn-sm" style={{fontWeight:700,padding:"2px 8px",textAlign:"left",whiteSpace:"normal",lineHeight:1.25}} onClick={()=>{ setEmp(p.k); setHistoria(false); }}>{p.nombre}</button>
-                  {p.sinAut>0 && <span title={"Tiene "+fmt(p.sinAut)+" sin autorización de descuento firmada"} style={{marginLeft:4,cursor:"help"}}>⚠</span>}</td>
-                {DESC_ORDEN.map(t=><td key={t} className="num">{p.saldo[t]>0?fmt(p.saldo[t]):<span className="muted">—</span>}</td>)}
-                <td className="num" style={{whiteSpace:"nowrap"}}>{p.fav.total>0?<span style={{color:"var(--green)"}} title={"Le sobraron "+fmt(p.fav.total)+" de efectivo en el Recaudo: "+fmt(p.fav.usado)+" ya se restaron de sus faltantes y descuadres"+(p.fav.disp>0?(" y "+fmt(p.fav.disp)+" quedan sin usar"):"")}>−{fmt(p.fav.usado)}{p.fav.disp>0 && <div className="muted" style={{fontSize:11}}>{fmt(p.fav.disp)} sin usar</div>}</span>:<span className="muted">—</span>}</td>
-                <td className="num" style={{fontWeight:800,color:p.total>0?"var(--red)":"inherit"}}>{fmt(p.total)}</td>
-                <td className="num">{fmt(p.prox)}</td>
+                  {v.sinAut>0 && <span title={"Tiene "+fmt(v.sinAut)+" sin autorización de descuento firmada"} style={{marginLeft:4,cursor:"help"}}>⚠</span>}</td>
+                {rf && <td className="num">{fmt(v.carg)}</td>}
+                {DESC_ORDEN.map(t=><td key={t} className="num">{v.saldo[t]>0?fmt(v.saldo[t]):<span className="muted">—</span>}</td>)}
+                <td className="num" style={{whiteSpace:"nowrap"}}>{rf?(v.favU>0?<span style={{color:"var(--green)"}} title="Saldo a favor ya restado de los descuentos de ese periodo">−{fmt(v.favU)}</span>:<span className="muted">—</span>):p.fav.total>0?<span style={{color:"var(--green)"}} title={"Le sobraron "+fmt(p.fav.total)+" de efectivo en el Recaudo: "+fmt(p.fav.usado)+" ya se restaron de sus faltantes y descuadres"+(p.fav.disp>0?(" y "+fmt(p.fav.disp)+" quedan sin usar"):"")}>−{fmt(p.fav.usado)}{p.fav.disp>0 && <div className="muted" style={{fontSize:11}}>{fmt(p.fav.disp)} sin usar</div>}</span>:<span className="muted">—</span>}</td>
+                <td className="num" style={{fontWeight:800,color:v.total>0?"var(--red)":"inherit"}}>{fmt(v.total)}</td>
+                <td className="num">{fmt(v.prox)}</td>
                 <td style={{whiteSpace:"nowrap",fontSize:12}}>{(()=>{ const i=infDe[p.k]; if(!i) return <span className="muted">{p.prox>0?"sin enviar":"—"}</span>; const e=descInfEstado(i), cv=infCambio(p,i);
                   return <span><button className="btn btn-ghost btn-sm" style={{fontSize:12,padding:"1px 6px",color:e.c}} title={"Ver el documento · "+i.periodo+" · "+fmt(i.a_descontar)} onClick={()=>verDoc(i)}>{e.t}</button>
                     {cv!==0 && <span title="La cuenta cambió después de enviarlo: vuelve a enviar el informe" style={{marginLeft:4,cursor:"help",color:"var(--amber)"}}>⚠ cambió</span>}</span>; })()}</td>
                 <td style={{whiteSpace:"nowrap",textAlign:"right"}}><button className="btn btn-ghost btn-sm" onClick={()=>{ setEmp(p.k); setHistoria(false); }}>Ver</button> <button className="btn btn-ghost btn-sm" title="Estado de cuenta para imprimir, firmar o guardar en PDF" onClick={()=>informe(p)}>📄 Informe</button></td>
-              </tr>))}
-            {visibles.length>0 && <tr style={{background:"var(--sf2)",fontWeight:800}}><td>Total</td>{DESC_ORDEN.map(t=><td key={t} className="num">{fmt(visibles.reduce((a,p)=>a+p.saldo[t],0))}</td>)}<td className="num" style={{color:"var(--green)"}}>−{fmt(visibles.reduce((a,p)=>a+p.fav.usado,0))}</td><td className="num">{fmt(visibles.reduce((a,p)=>a+p.total,0))}</td><td className="num">{fmt(visibles.reduce((a,p)=>a+p.prox,0))}</td><td></td><td></td></tr>}
+              </tr>); })}
+            {visibles.length>0 && <tr style={{background:"var(--sf2)",fontWeight:800}}><td>Total</td>{rf && <td className="num">{fmt(visibles.reduce((a,p)=>a+vista[p.k].carg,0))}</td>}{DESC_ORDEN.map(t=><td key={t} className="num">{fmt(visibles.reduce((a,p)=>a+vista[p.k].saldo[t],0))}</td>)}<td className="num" style={{color:"var(--green)"}}>−{fmt(visibles.reduce((a,p)=>a+vista[p.k].favU,0))}</td><td className="num">{fmt(visibles.reduce((a,p)=>a+vista[p.k].total,0))}</td><td className="num">{fmt(visibles.reduce((a,p)=>a+vista[p.k].prox,0))}</td><td></td><td></td></tr>}
           </tbody>
         </table>
       </div>
       <div className="muted" style={{fontSize:12,marginTop:10}}>"Esta quincena" es la suma de las cuotas, sin pasar del saldo de cada descuento. "Saldo a favor" es lo que al cajero le sobró de efectivo en los ciclos de recaudo (después de tapar sus propios faltantes de efectivo del ciclo): ya está restado de sus faltantes de inventario y descuadres, y lo que no se use queda guardado para después. La Nómina solo descuenta lo que tenga autorización del trabajador (la del POS vale para esa quincena y por ese valor; la marcada a mano, hasta saldar), y el descuento no puede dejar lo devengado por debajo del salario mínimo: si pasa, baja la cuota y el resto queda para la quincena siguiente. Si un faltante de inventario tiene explicación, subsánalo en Inventario → Faltantes y aquí se anula solo.</div>
 
       {/* ---- detalle de una persona ---- */}
-      {P && (()=>{ const corte=sumaDias(hoy,-90);
-        const vivos=P.cuentas.filter(descVivo).sort((a,b)=>DESC_ORDEN.indexOf(descTipo(a))-DESC_ORDEN.indexOf(descTipo(b))||String(a.fecha).localeCompare(String(b.fecha)));
-        const viejos=P.cuentas.filter(c=>!descVivo(c)).sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha)));
-        const viejosVis=historia?viejos:viejos.filter(c=>String(c.fecha)>=corte);
+      {P && (()=>{ const corte=sumaDias(hoy,-90), Pv=vista[P.k];
+        const vivos=P.cuentas.filter(c=>descVivo(c)&&enF(c)).sort((a,b)=>DESC_ORDEN.indexOf(descTipo(a))-DESC_ORDEN.indexOf(descTipo(b))||String(a.fecha).localeCompare(String(b.fecha)));
+        const viejos=P.cuentas.filter(c=>!descVivo(c)&&enF(c)).sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha)));
+        const viejosVis=(historia||rf)?viejos:viejos.filter(c=>String(c.fecha)>=corte);
         return (
         <div className="modal-bg" onClick={()=>!busy&&setEmp(null)}>
           <div className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:760,maxHeight:"92vh",overflowY:"auto"}}>
             <div className="modal-t">💸 Descuentos · {P.nombre}</div>
             <div style={{display:"flex",gap:16,flexWrap:"wrap",fontSize:13,marginTop:-4,marginBottom:10}}>
-              <span>Pendiente <b style={{color:"var(--red)"}}>{fmt(P.total)}</b></span><span>Se descuenta en esta quincena <b>{fmt(P.prox)}</b></span><span>Queda para después <b>{fmt(P.total-P.prox)}</b></span>
+              <span>Pendiente <b style={{color:"var(--red)"}}>{fmt(Pv.total)}</b></span><span>Se descuenta en esta quincena <b>{fmt(Pv.prox)}</b></span><span>Queda para después <b>{fmt(Pv.total-Pv.prox)}</b></span>
               {P.fav.total>0 && <span style={{color:"var(--green)"}}>Saldo a favor ya restado <b>{fmt(P.fav.usado)}</b>{P.fav.disp>0?(" · sin usar "+fmt(P.fav.disp)):""}</span>}
             </div>
+            {rf && <div className="card" style={{marginBottom:12,fontSize:13,border:"1px solid rgba(37,99,235,.3)",display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+              <span>📅 Solo lo cargado en <b>{fTxtEn}</b>: {fmt(Pv.carg)} en {Pv.n} descuento{Pv.n===1?"":"s"}{P.total>Pv.total?(" · en toda su cuenta tiene pendiente "+fmt(P.total)):""}. El informe y el resumen de WhatsApp salen con la cuenta completa.</span>
+              <button className="btn btn-ghost btn-sm" style={{marginLeft:"auto"}} onClick={()=>{ setFMes(""); setFQ(""); }}>Ver toda la cuenta</button></div>}
             <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:12,alignItems:"center"}}>
               <button className="btn btn-amber btn-sm" onClick={()=>informe(P)}>📄 Informe para el empleado</button>
               <button className="btn btn-ghost btn-sm" onClick={()=>copiar(P)}>📋 Copiar resumen para WhatsApp</button>
@@ -3513,9 +3548,9 @@ function DescuentosCentral({token, quien, showToast, sedes}){
             {vivos.length>0 && <div className="card" style={{marginBottom:12,fontSize:13,display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
               <span>Cuando la nómina ya se haya pagado, marca lo descontado en la</span>
               <select className="select" style={{margin:0,maxWidth:230}} value={qMarca} onChange={e=>setQMarca(e.target.value)}>{quincenas.map(x=><option key={x} value={x}>{quincenaLbl(x)}</option>)}</select>
-              <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>marcar(vivos.map(c=>c.id),"Todo lo pendiente de "+P.nombre+" ("+fmt(P.total)+").")}>✓ Marcar todo como descontado</button>
+              <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>marcar(vivos.map(c=>c.id),"Todo lo pendiente de "+P.nombre+(rf?(" cargado en "+fTxtEn):"")+" ("+fmt(Pv.total)+").")}>✓ Marcar todo como descontado</button>
             </div>}
-            {vivos.length===0 && <div className="muted" style={{fontSize:13,marginBottom:10}}>No tiene descuentos pendientes.</div>}
+            {vivos.length===0 && <div className="muted" style={{fontSize:13,marginBottom:10}}>No tiene descuentos pendientes{rf?" de ese periodo":""}.</div>}
             {vivos.map(fila)}
             {viejos.length>0 && <div style={{fontWeight:800,margin:"14px 0 6px",display:"flex",alignItems:"center",gap:8}}>Ya saldados o anulados
               {viejos.length>viejosVis.length && <button className="btn btn-ghost btn-sm" style={{fontSize:11}} onClick={()=>setHistoria(true)}>ver toda la historia ({viejos.length})</button>}</div>}

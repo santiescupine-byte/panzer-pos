@@ -3260,6 +3260,8 @@ function DescuentosCentral({ token, quien, showToast, sedes }) {
   const [cuotas, setCuotas] = useState({});
   const [favErr, setFavErr] = useState(null);
   const [qMarca, setQMarca] = useState(() => quincenaDe(fLocalDia(new Date())));
+  const [fMes, setFMes] = useState("");
+  const [fQ, setFQ] = useState("");
   const sesion = (r) => {if (r && r.codigo === 'SESION') {setVencida(true);return true;}return false;};
   const cargar = async (conservar) => {if (conservar !== true) setData(null);setErr(null);
     try {
@@ -3310,11 +3312,27 @@ function DescuentosCentral({ token, quien, showToast, sedes }) {
     o.cuentas.push(c);o.fav.usado += descFavorDe(c);if (descVivo(c)) {const s = descSaldo(c);o.saldo[descTipo(c)] += s;o.total += s;o.n++;o.prox += descCuotaProx(c, rq.hasta);if (!autVig(c)) o.sinAut += s;}});
   Object.values(por).forEach((o) => {o.fav.disp = Math.max(0, o.fav.total - o.fav.usado);});
   const personas = Object.values(por).sort((a, b) => b.total - a.total || a.nombre.localeCompare(b.nombre));
-  const favT = personas.reduce((a, p) => ({ usado: a.usado + p.fav.usado, disp: a.disp + p.fav.disp }), { usado: 0, disp: 0 });
+
+  const mesesF = [...new Set([String(hoy).slice(0, 7), ...(data.cuentas || []).map((c) => String(c.fecha || '').slice(0, 7)).filter((x) => /^\d{4}-\d{2}$/.test(x))])].sort().reverse();
+  const rf = !fMes ? null : fQ ? descQRango(fMes + '-' + fQ) : { desde: fMes + '-01', hasta: descQRango(fMes + '-2').hasta };
+  const mesTxt = (m) => MES_NOM[Number(String(m).slice(5, 7)) - 1] + " " + String(m).slice(0, 4);
+  const fTxt = !rf ? "" : (fQ ? (fQ === '1' ? "1ª" : "2ª") + " quincena de " : "") + mesTxt(fMes).toLowerCase() + " (del " + Number(rf.desde.slice(8, 10)) + " al " + Number(rf.hasta.slice(8, 10)) + ")";
+  const fTxtEn = fQ ? "la " + fTxt : fTxt;
+  const enF = (c) => {if (!rf) return true;const f = String(c.fecha || '').slice(0, 10);return f >= rf.desde && f <= rf.hasta;};
+
+  const vista = {};personas.forEach((p) => {const v = { saldo: { prestamo: 0, descuadre: 0, faltante: 0, otro: 0 }, total: 0, prox: 0, sinAut: 0, favU: 0, carg: 0, desc: 0, n: 0 };
+    p.cuentas.forEach((c) => {if (!enF(c)) return;v.favU += descFavorDe(c);
+      if (c.activo !== false) {v.carg += Number(c.monto) || 0;v.desc += descAbReal(c);v.n++;}
+      if (descVivo(c)) {const s = descSaldo(c);v.saldo[descTipo(c)] += s;v.total += s;v.prox += descCuotaProx(c, rq.hasta);if (!autVig(c)) v.sinAut += s;}});
+    vista[p.k] = v;});
+  const favT = personas.reduce((a, p) => ({ usado: a.usado + vista[p.k].favU, disp: a.disp + p.fav.disp }), { usado: 0, disp: 0 });
   const qn = q.trim().toLowerCase();
-  const visibles = personas.filter((p) => (todos || p.total > 0 || p.fav.disp > 0) && (!qn || p.nombre.toLowerCase().includes(qn)));
-  const T = (k) => personas.reduce((a, p) => a + (k === 'total' ? p.total : k === 'prox' ? p.prox : k === 'sinAut' ? p.sinAut : p.saldo[k]), 0);
-  const conSaldo = personas.filter((p) => p.total > 0).length;
+  const visibles = personas.filter((p) => {const v = vista[p.k];return (rf ? todos ? v.n > 0 : v.total > 0 : todos || p.total > 0 || p.fav.disp > 0) && (!qn || p.nombre.toLowerCase().includes(qn));});
+  if (rf) visibles.sort((a, b) => vista[b.k].total - vista[a.k].total || vista[b.k].carg - vista[a.k].carg || a.nombre.localeCompare(b.nombre));
+  const T = (k) => personas.reduce((a, p) => {const v = vista[p.k];return a + (k === 'total' ? v.total : k === 'prox' ? v.prox : k === 'sinAut' ? v.sinAut : k === 'carg' ? v.carg : k === 'desc' ? v.desc : k === 'n' ? v.n : v.saldo[k]);}, 0);
+  const conSaldo = personas.filter((p) => vista[p.k].total > 0).length;
+  const conCargo = personas.filter((p) => vista[p.k].n > 0).length;
+  const elegirQ = (x) => {if (x && !fMes) setFMes(String(hoy).slice(0, 7));setFQ(x);};
   const quincenas = (() => {const out = [];let d = new Date(hoy + 'T12:00:00');for (let i = 0; i < 8; i++) {const qq = quincenaDe(isoDia(d));if (!out.includes(qq)) out.push(qq);d.setDate(d.getDate() - 15);}return out;})();
   const P = emp ? por[emp] : null;
 
@@ -3417,11 +3435,11 @@ function DescuentosCentral({ token, quien, showToast, sedes }) {
     React.createElement("b", { style: { color: "var(--amber)" } }, "\uD83D\uDCB8 Todo lo que se le descuenta a cada empleado, en un solo lugar."), " ", React.createElement("span", { className: "muted" }, "Descuadres de liquidaci\xF3n (los asigna el tesorero en el paso Reparto de cada ciclo), faltantes de inventario definitivos (se cargan solos desde el ", descFecha(DESC_FALT_DESDE), "), pr\xE9stamos, anticipos y otros descuentos. Cada uno tiene su saldo y su cuota por quincena. El saldo a favor del cajero (lo que le sobra de efectivo en un ciclo de recaudo) se resta solo de sus faltantes de inventario y descuadres. Cuando la n\xF3mina ya se pag\xF3, marca \"Ya se descont\xF3\"; si la quincena se cierra en N\xF3mina \u2192 Liquidaci\xF3n, las cuotas quedan descontadas solas.")
     ),
     React.createElement("div", { className: "kpis" },
-    React.createElement("div", { className: "kpi" }, React.createElement("div", { className: "muted", style: { fontSize: 12 } }, "Pendiente por descontar"), React.createElement("div", { style: { fontSize: 22, fontWeight: 800, color: "var(--red)" } }, fmt(T('total'))), React.createElement("div", { className: "muted", style: { fontSize: 12 } }, conSaldo, " persona", conSaldo === 1 ? "" : "s")),
+    React.createElement("div", { className: "kpi" }, React.createElement("div", { className: "muted", style: { fontSize: 12 } }, "Pendiente por descontar"), React.createElement("div", { style: { fontSize: 22, fontWeight: 800, color: "var(--red)" } }, fmt(T('total'))), React.createElement("div", { className: "muted", style: { fontSize: 12 } }, conSaldo, " persona", conSaldo === 1 ? "" : "s", rf ? " · solo lo del filtro" : "")),
     React.createElement("div", { className: "kpi" }, React.createElement("div", { className: "muted", style: { fontSize: 12 } }, "Se descuenta en esta quincena"), React.createElement("div", { style: { fontSize: 22, fontWeight: 800 } }, fmt(T('prox'))), React.createElement("div", { className: "muted", style: { fontSize: 12 } }, descQTxt(rq.desde, rq.hasta))),
     React.createElement("div", { className: "kpi" }, React.createElement("div", { className: "muted", style: { fontSize: 12 } }, "Por tipo"), React.createElement("div", { style: { fontSize: 13, lineHeight: 1.5, marginTop: 2 } }, DESC_ORDEN.map((t) => React.createElement("div", { key: t, style: { display: "flex", justifyContent: "space-between", gap: 10 } }, React.createElement("span", { className: "muted" }, DESC_TIPO[t].c), React.createElement("b", null, fmt(T(t))))))),
     React.createElement("div", { className: "kpi" }, React.createElement("div", { className: "muted", style: { fontSize: 12 } }, "Sin autorizaci\xF3n firmada"), React.createElement("div", { style: { fontSize: 22, fontWeight: 800, color: T('sinAut') > 0 ? "var(--amber)" : "var(--green)" } }, fmt(T('sinAut'))), React.createElement("div", { className: "muted", style: { fontSize: 12 } }, "hay que tenerla para descontar")),
-    React.createElement("div", { className: "kpi" }, React.createElement("div", { className: "muted", style: { fontSize: 12 } }, "Saldo a favor ya restado"), React.createElement("div", { style: { fontSize: 22, fontWeight: 800, color: "var(--green)" } }, fmt(favT.usado)), React.createElement("div", { className: "muted", style: { fontSize: 12 } }, "sobrantes de efectivo", favT.disp > 0 ? " · " + fmt(favT.disp) + " sin usar" : ""))
+    React.createElement("div", { className: "kpi" }, React.createElement("div", { className: "muted", style: { fontSize: 12 } }, "Saldo a favor ya restado"), React.createElement("div", { style: { fontSize: 22, fontWeight: 800, color: "var(--green)" } }, fmt(favT.usado)), React.createElement("div", { className: "muted", style: { fontSize: 12 } }, "sobrantes de efectivo", !rf && favT.disp > 0 ? " · " + fmt(favT.disp) + " sin usar" : ""))
     ),
     favErr && React.createElement("div", { className: "card", style: { marginBottom: 12, fontSize: 13, color: "var(--red)" } }, "\u26A0 No se pudo poner al d\xEDa el saldo a favor de los cajeros (", favErr, "). Los valores pueden no tener restado lo \xFAltimo: toca Actualizar."),
     React.createElement("div", { className: "card", style: { marginBottom: 12, fontSize: 13, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" } },
@@ -3442,43 +3460,60 @@ function DescuentosCentral({ token, quien, showToast, sedes }) {
     React.createElement("label", { style: { display: "flex", gap: 6, alignItems: "center", fontSize: 13, cursor: "pointer" } }, React.createElement("input", { type: "checkbox", checked: todos, onChange: (e) => setTodos(e.target.checked) }), " Ver tambi\xE9n a quienes est\xE1n al d\xEDa"),
     React.createElement("button", { className: "btn btn-ghost btn-sm", style: { marginLeft: "auto" }, disabled: busy || falt && falt.estado === 'calculando', onClick: () => todo(true) }, "\u21BB Actualizar")
     ),
+    React.createElement("div", { className: "toolbar", style: { gap: 8, flexWrap: "wrap", alignItems: "center" } },
+    React.createElement("span", { style: { fontSize: 13, fontWeight: 700 } }, "\uD83D\uDCC5 Cargado en"),
+    React.createElement("select", { className: "select", style: { margin: 0, maxWidth: 200 }, value: fMes, onChange: (e) => {setFMes(e.target.value);if (!e.target.value) setFQ("");} }, React.createElement("option", { value: "" }, "Todos los meses"), mesesF.map((m) => React.createElement("option", { key: m, value: m }, mesTxt(m)))),
+    [["", "Todo el mes"], ["1", "1ª quincena (1 al 15)"], ["2", "2ª quincena (16 a fin de mes)"]].map((x) =>
+    React.createElement("button", { key: x[0], className: "btn btn-sm " + (fMes && fQ === x[0] ? "btn-amber" : "btn-ghost"), disabled: !fMes && !x[0], onClick: () => elegirQ(x[0]) }, x[1])),
+    rf && React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => {setFMes("");setFQ("");} }, "\u2715 Quitar filtro")
+    ),
+    rf && React.createElement("div", { className: "card", style: { marginBottom: 12, fontSize: 13, border: "1px solid rgba(37,99,235,.3)" } }, "\uD83D\uDCC5 ",
+    React.createElement("b", null, fTxt.charAt(0).toUpperCase() + fTxt.slice(1), ":"), " ", T('n') > 0 ?
+    React.createElement("span", null, "se cargaron ", React.createElement("b", null, fmt(T('carg'))), " en ", T('n'), " descuento", T('n') === 1 ? "" : "s", " a ", conCargo, " persona", conCargo === 1 ? "" : "s", " \xB7 ya descontado ", React.createElement("b", null, fmt(T('desc'))), " \xB7 restado con saldo a favor ", React.createElement("b", { style: { color: "var(--green)" } }, fmt(favT.usado)), " \xB7 pendiente ", React.createElement("b", { style: { color: "var(--red)" } }, fmt(T('total'))), ".") :
+    React.createElement("span", null, "no se carg\xF3 ning\xFAn descuento."),
+    React.createElement("div", { className: "muted", style: { fontSize: 12, marginTop: 4 } }, "Cuenta la fecha de cada descuento: la del turno en los faltantes de inventario, la del recaudo en los descuadres y la que se escribi\xF3 en pr\xE9stamos y otros. Los anulados no cuentan. La tabla, los totales de arriba y el detalle de cada persona muestran solo eso.")
+    ),
     React.createElement("div", { className: "card", style: { padding: 0, overflowX: "auto" } },
     React.createElement("table", { className: "tbl", style: { fontSize: 13 } },
-    React.createElement("thead", null, React.createElement("tr", null, React.createElement("th", null, "Empleado"), DESC_ORDEN.map((t) => React.createElement("th", { key: t, className: "num" }, DESC_TIPO[t].c)), React.createElement("th", { className: "num", title: "Sobrantes de efectivo del Recaudo que ya se restaron de sus faltantes y descuadres" }, "Saldo a favor"), React.createElement("th", { className: "num" }, "Total pendiente"), React.createElement("th", { className: "num" }, "Esta quincena"), React.createElement("th", null, "Informe en el POS"), React.createElement("th", null))),
+    React.createElement("thead", null, React.createElement("tr", null, React.createElement("th", null, "Empleado"), rf && React.createElement("th", { className: "num", title: "Todo lo que se le carg\xF3 en ese periodo, ya est\xE9 descontado o no" }, "Cargado"), DESC_ORDEN.map((t) => React.createElement("th", { key: t, className: "num" }, DESC_TIPO[t].c)), React.createElement("th", { className: "num", title: "Sobrantes de efectivo del Recaudo que ya se restaron de sus faltantes y descuadres" }, "Saldo a favor"), React.createElement("th", { className: "num" }, "Total pendiente"), React.createElement("th", { className: "num" }, "Esta quincena"), React.createElement("th", null, "Informe en el POS"), React.createElement("th", null))),
     React.createElement("tbody", null,
-    visibles.length === 0 && React.createElement("tr", null, React.createElement("td", { colSpan: 10, className: "muted", style: { textAlign: "center", padding: 18 } }, personas.length ? "Nadie con descuentos pendientes en este filtro." : "Todavía no hay descuentos registrados.")),
-    visibles.map((p) =>
-    React.createElement("tr", { key: p.k },
-    React.createElement("td", { style: { minWidth: 200 } }, React.createElement("button", { className: "btn btn-ghost btn-sm", style: { fontWeight: 700, padding: "2px 8px", textAlign: "left", whiteSpace: "normal", lineHeight: 1.25 }, onClick: () => {setEmp(p.k);setHistoria(false);} }, p.nombre),
-    p.sinAut > 0 && React.createElement("span", { title: "Tiene " + fmt(p.sinAut) + " sin autorización de descuento firmada", style: { marginLeft: 4, cursor: "help" } }, "\u26A0")),
-    DESC_ORDEN.map((t) => React.createElement("td", { key: t, className: "num" }, p.saldo[t] > 0 ? fmt(p.saldo[t]) : React.createElement("span", { className: "muted" }, "\u2014"))),
-    React.createElement("td", { className: "num", style: { whiteSpace: "nowrap" } }, p.fav.total > 0 ? React.createElement("span", { style: { color: "var(--green)" }, title: "Le sobraron " + fmt(p.fav.total) + " de efectivo en el Recaudo: " + fmt(p.fav.usado) + " ya se restaron de sus faltantes y descuadres" + (p.fav.disp > 0 ? " y " + fmt(p.fav.disp) + " quedan sin usar" : "") }, "\u2212", fmt(p.fav.usado), p.fav.disp > 0 && React.createElement("div", { className: "muted", style: { fontSize: 11 } }, fmt(p.fav.disp), " sin usar")) : React.createElement("span", { className: "muted" }, "\u2014")),
-    React.createElement("td", { className: "num", style: { fontWeight: 800, color: p.total > 0 ? "var(--red)" : "inherit" } }, fmt(p.total)),
-    React.createElement("td", { className: "num" }, fmt(p.prox)),
-    React.createElement("td", { style: { whiteSpace: "nowrap", fontSize: 12 } }, (() => {const i = infDe[p.k];if (!i) return React.createElement("span", { className: "muted" }, p.prox > 0 ? "sin enviar" : "—");const e = descInfEstado(i),cv = infCambio(p, i);
-      return React.createElement("span", null, React.createElement("button", { className: "btn btn-ghost btn-sm", style: { fontSize: 12, padding: "1px 6px", color: e.c }, title: "Ver el documento · " + i.periodo + " · " + fmt(i.a_descontar), onClick: () => verDoc(i) }, e.t),
-      cv !== 0 && React.createElement("span", { title: "La cuenta cambi\xF3 despu\xE9s de enviarlo: vuelve a enviar el informe", style: { marginLeft: 4, cursor: "help", color: "var(--amber)" } }, "\u26A0 cambi\xF3"));})()),
-    React.createElement("td", { style: { whiteSpace: "nowrap", textAlign: "right" } }, React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => {setEmp(p.k);setHistoria(false);} }, "Ver"), " ", React.createElement("button", { className: "btn btn-ghost btn-sm", title: "Estado de cuenta para imprimir, firmar o guardar en PDF", onClick: () => informe(p) }, "\uD83D\uDCC4 Informe"))
-    )),
-    visibles.length > 0 && React.createElement("tr", { style: { background: "var(--sf2)", fontWeight: 800 } }, React.createElement("td", null, "Total"), DESC_ORDEN.map((t) => React.createElement("td", { key: t, className: "num" }, fmt(visibles.reduce((a, p) => a + p.saldo[t], 0)))), React.createElement("td", { className: "num", style: { color: "var(--green)" } }, "\u2212", fmt(visibles.reduce((a, p) => a + p.fav.usado, 0))), React.createElement("td", { className: "num" }, fmt(visibles.reduce((a, p) => a + p.total, 0))), React.createElement("td", { className: "num" }, fmt(visibles.reduce((a, p) => a + p.prox, 0))), React.createElement("td", null), React.createElement("td", null))
+    visibles.length === 0 && React.createElement("tr", null, React.createElement("td", { colSpan: 11, className: "muted", style: { textAlign: "center", padding: 18 } }, !personas.length ? "Todavía no hay descuentos registrados." : rf && !todos && conCargo > 0 && !qn ? "Nadie tiene pendientes de ese periodo: ya se descontó todo. Marca «Ver también a quienes están al día» para verlos." : "Nadie con descuentos pendientes en este filtro.")),
+    visibles.map((p) => {const v = vista[p.k];return (
+        React.createElement("tr", { key: p.k },
+        React.createElement("td", { style: { minWidth: 200 } }, React.createElement("button", { className: "btn btn-ghost btn-sm", style: { fontWeight: 700, padding: "2px 8px", textAlign: "left", whiteSpace: "normal", lineHeight: 1.25 }, onClick: () => {setEmp(p.k);setHistoria(false);} }, p.nombre),
+        v.sinAut > 0 && React.createElement("span", { title: "Tiene " + fmt(v.sinAut) + " sin autorización de descuento firmada", style: { marginLeft: 4, cursor: "help" } }, "\u26A0")),
+        rf && React.createElement("td", { className: "num" }, fmt(v.carg)),
+        DESC_ORDEN.map((t) => React.createElement("td", { key: t, className: "num" }, v.saldo[t] > 0 ? fmt(v.saldo[t]) : React.createElement("span", { className: "muted" }, "\u2014"))),
+        React.createElement("td", { className: "num", style: { whiteSpace: "nowrap" } }, rf ? v.favU > 0 ? React.createElement("span", { style: { color: "var(--green)" }, title: "Saldo a favor ya restado de los descuentos de ese periodo" }, "\u2212", fmt(v.favU)) : React.createElement("span", { className: "muted" }, "\u2014") : p.fav.total > 0 ? React.createElement("span", { style: { color: "var(--green)" }, title: "Le sobraron " + fmt(p.fav.total) + " de efectivo en el Recaudo: " + fmt(p.fav.usado) + " ya se restaron de sus faltantes y descuadres" + (p.fav.disp > 0 ? " y " + fmt(p.fav.disp) + " quedan sin usar" : "") }, "\u2212", fmt(p.fav.usado), p.fav.disp > 0 && React.createElement("div", { className: "muted", style: { fontSize: 11 } }, fmt(p.fav.disp), " sin usar")) : React.createElement("span", { className: "muted" }, "\u2014")),
+        React.createElement("td", { className: "num", style: { fontWeight: 800, color: v.total > 0 ? "var(--red)" : "inherit" } }, fmt(v.total)),
+        React.createElement("td", { className: "num" }, fmt(v.prox)),
+        React.createElement("td", { style: { whiteSpace: "nowrap", fontSize: 12 } }, (() => {const i = infDe[p.k];if (!i) return React.createElement("span", { className: "muted" }, p.prox > 0 ? "sin enviar" : "—");const e = descInfEstado(i),cv = infCambio(p, i);
+          return React.createElement("span", null, React.createElement("button", { className: "btn btn-ghost btn-sm", style: { fontSize: 12, padding: "1px 6px", color: e.c }, title: "Ver el documento · " + i.periodo + " · " + fmt(i.a_descontar), onClick: () => verDoc(i) }, e.t),
+          cv !== 0 && React.createElement("span", { title: "La cuenta cambi\xF3 despu\xE9s de enviarlo: vuelve a enviar el informe", style: { marginLeft: 4, cursor: "help", color: "var(--amber)" } }, "\u26A0 cambi\xF3"));})()),
+        React.createElement("td", { style: { whiteSpace: "nowrap", textAlign: "right" } }, React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => {setEmp(p.k);setHistoria(false);} }, "Ver"), " ", React.createElement("button", { className: "btn btn-ghost btn-sm", title: "Estado de cuenta para imprimir, firmar o guardar en PDF", onClick: () => informe(p) }, "\uD83D\uDCC4 Informe"))
+        ));}),
+    visibles.length > 0 && React.createElement("tr", { style: { background: "var(--sf2)", fontWeight: 800 } }, React.createElement("td", null, "Total"), rf && React.createElement("td", { className: "num" }, fmt(visibles.reduce((a, p) => a + vista[p.k].carg, 0))), DESC_ORDEN.map((t) => React.createElement("td", { key: t, className: "num" }, fmt(visibles.reduce((a, p) => a + vista[p.k].saldo[t], 0)))), React.createElement("td", { className: "num", style: { color: "var(--green)" } }, "\u2212", fmt(visibles.reduce((a, p) => a + vista[p.k].favU, 0))), React.createElement("td", { className: "num" }, fmt(visibles.reduce((a, p) => a + vista[p.k].total, 0))), React.createElement("td", { className: "num" }, fmt(visibles.reduce((a, p) => a + vista[p.k].prox, 0))), React.createElement("td", null), React.createElement("td", null))
     )
     )
     ),
     React.createElement("div", { className: "muted", style: { fontSize: 12, marginTop: 10 } }, "\"Esta quincena\" es la suma de las cuotas, sin pasar del saldo de cada descuento. \"Saldo a favor\" es lo que al cajero le sobr\xF3 de efectivo en los ciclos de recaudo (despu\xE9s de tapar sus propios faltantes de efectivo del ciclo): ya est\xE1 restado de sus faltantes de inventario y descuadres, y lo que no se use queda guardado para despu\xE9s. La N\xF3mina solo descuenta lo que tenga autorizaci\xF3n del trabajador (la del POS vale para esa quincena y por ese valor; la marcada a mano, hasta saldar), y el descuento no puede dejar lo devengado por debajo del salario m\xEDnimo: si pasa, baja la cuota y el resto queda para la quincena siguiente. Si un faltante de inventario tiene explicaci\xF3n, subs\xE1nalo en Inventario \u2192 Faltantes y aqu\xED se anula solo."),
 
 
-    P && (() => {const corte = sumaDias(hoy, -90);
-      const vivos = P.cuentas.filter(descVivo).sort((a, b) => DESC_ORDEN.indexOf(descTipo(a)) - DESC_ORDEN.indexOf(descTipo(b)) || String(a.fecha).localeCompare(String(b.fecha)));
-      const viejos = P.cuentas.filter((c) => !descVivo(c)).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
-      const viejosVis = historia ? viejos : viejos.filter((c) => String(c.fecha) >= corte);
+    P && (() => {const corte = sumaDias(hoy, -90),Pv = vista[P.k];
+      const vivos = P.cuentas.filter((c) => descVivo(c) && enF(c)).sort((a, b) => DESC_ORDEN.indexOf(descTipo(a)) - DESC_ORDEN.indexOf(descTipo(b)) || String(a.fecha).localeCompare(String(b.fecha)));
+      const viejos = P.cuentas.filter((c) => !descVivo(c) && enF(c)).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+      const viejosVis = historia || rf ? viejos : viejos.filter((c) => String(c.fecha) >= corte);
       return (
         React.createElement("div", { className: "modal-bg", onClick: () => !busy && setEmp(null) },
         React.createElement("div", { className: "modal", onClick: (e) => e.stopPropagation(), style: { maxWidth: 760, maxHeight: "92vh", overflowY: "auto" } },
         React.createElement("div", { className: "modal-t" }, "\uD83D\uDCB8 Descuentos \xB7 ", P.nombre),
         React.createElement("div", { style: { display: "flex", gap: 16, flexWrap: "wrap", fontSize: 13, marginTop: -4, marginBottom: 10 } },
-        React.createElement("span", null, "Pendiente ", React.createElement("b", { style: { color: "var(--red)" } }, fmt(P.total))), React.createElement("span", null, "Se descuenta en esta quincena ", React.createElement("b", null, fmt(P.prox))), React.createElement("span", null, "Queda para despu\xE9s ", React.createElement("b", null, fmt(P.total - P.prox))),
+        React.createElement("span", null, "Pendiente ", React.createElement("b", { style: { color: "var(--red)" } }, fmt(Pv.total))), React.createElement("span", null, "Se descuenta en esta quincena ", React.createElement("b", null, fmt(Pv.prox))), React.createElement("span", null, "Queda para despu\xE9s ", React.createElement("b", null, fmt(Pv.total - Pv.prox))),
         P.fav.total > 0 && React.createElement("span", { style: { color: "var(--green)" } }, "Saldo a favor ya restado ", React.createElement("b", null, fmt(P.fav.usado)), P.fav.disp > 0 ? " · sin usar " + fmt(P.fav.disp) : "")
         ),
+        rf && React.createElement("div", { className: "card", style: { marginBottom: 12, fontSize: 13, border: "1px solid rgba(37,99,235,.3)", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+        React.createElement("span", null, "\uD83D\uDCC5 Solo lo cargado en ", React.createElement("b", null, fTxtEn), ": ", fmt(Pv.carg), " en ", Pv.n, " descuento", Pv.n === 1 ? "" : "s", P.total > Pv.total ? " · en toda su cuenta tiene pendiente " + fmt(P.total) : "", ". El informe y el resumen de WhatsApp salen con la cuenta completa."),
+        React.createElement("button", { className: "btn btn-ghost btn-sm", style: { marginLeft: "auto" }, onClick: () => {setFMes("");setFQ("");} }, "Ver toda la cuenta")),
         React.createElement("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12, alignItems: "center" } },
         React.createElement("button", { className: "btn btn-amber btn-sm", onClick: () => informe(P) }, "\uD83D\uDCC4 Informe para el empleado"),
         React.createElement("button", { className: "btn btn-ghost btn-sm", onClick: () => copiar(P) }, "\uD83D\uDCCB Copiar resumen para WhatsApp"),
@@ -3514,9 +3549,9 @@ function DescuentosCentral({ token, quien, showToast, sedes }) {
         vivos.length > 0 && React.createElement("div", { className: "card", style: { marginBottom: 12, fontSize: 13, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
         React.createElement("span", null, "Cuando la n\xF3mina ya se haya pagado, marca lo descontado en la"),
         React.createElement("select", { className: "select", style: { margin: 0, maxWidth: 230 }, value: qMarca, onChange: (e) => setQMarca(e.target.value) }, quincenas.map((x) => React.createElement("option", { key: x, value: x }, quincenaLbl(x)))),
-        React.createElement("button", { className: "btn btn-ghost btn-sm", disabled: busy, onClick: () => marcar(vivos.map((c) => c.id), "Todo lo pendiente de " + P.nombre + " (" + fmt(P.total) + ").") }, "\u2713 Marcar todo como descontado")
+        React.createElement("button", { className: "btn btn-ghost btn-sm", disabled: busy, onClick: () => marcar(vivos.map((c) => c.id), "Todo lo pendiente de " + P.nombre + (rf ? " cargado en " + fTxtEn : "") + " (" + fmt(Pv.total) + ").") }, "\u2713 Marcar todo como descontado")
         ),
-        vivos.length === 0 && React.createElement("div", { className: "muted", style: { fontSize: 13, marginBottom: 10 } }, "No tiene descuentos pendientes."),
+        vivos.length === 0 && React.createElement("div", { className: "muted", style: { fontSize: 13, marginBottom: 10 } }, "No tiene descuentos pendientes", rf ? " de ese periodo" : "", "."),
         vivos.map(fila),
         viejos.length > 0 && React.createElement("div", { style: { fontWeight: 800, margin: "14px 0 6px", display: "flex", alignItems: "center", gap: 8 } }, "Ya saldados o anulados",
         viejos.length > viejosVis.length && React.createElement("button", { className: "btn btn-ghost btn-sm", style: { fontSize: 11 }, onClick: () => setHistoria(true) }, "ver toda la historia (", viejos.length, ")")),
